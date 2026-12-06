@@ -4,7 +4,7 @@ This directory contains the project layout for the macOS and Windows app. The pl
 
 ## Development status
 
-The source and test directories are in place. Package configuration and scripts for running and testing the app are still pending. The [MVP specification](../docs/superpowers/specs/2026-12-06-ai-finder-mvp-design.md) defines the requirements and acceptance criteria for implementation.
+The source and test directories are in place. Package configuration and scripts for running and testing the app are still pending. The project MVP specification defines the requirements and acceptance criteria for implementation.
 
 ## Source layout
 
@@ -19,4 +19,4 @@ The source and test directories are in place. Package configuration and scripts 
 
 When a user clicks **Refresh index**, the interface sends a request through the preload API. The main process starts the indexing worker, which extracts text and generates embeddings. The interface displays progress so the user can continue browsing other folders during the update.
 
-The working directory for builds and tests is `desktop/`. The project root is the Git repository for both documentation and code. See the [project README](../README.md) and [project guidelines](../AGENTS.md).
+Run builds and tests from the root of this desktop app repository once the scripts are available.
