@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { createApi, type IpcRendererLike } from '../../src/preload/api';
+import { IPC } from '../../src/shared/ipc-channels';
+import type { IndexEvent } from '../../src/shared/search-scope';
+
+type Listener = (event: unknown, payload: unknown) => void;
+
+function fakeIpc() {
+  const invoked: { channel: string; args: unknown[] }[] = [];
+  const listeners = new Map<string, Set<Listener>>();
+  const ipc: IpcRendererLike = {
+    invoke(channel, ...args) {
+      invoked.push({ channel, args });
+      return Promise.resolve({ ok: true, value: channel });
+    },
+    on(channel, listener) {
+      const set = listeners.get(channel) ?? new Set();
+      set.add(listener);
+      listeners.set(channel, set);
+    },
+    removeListener(channel, listener) {
+      listeners.get(channel)?.delete(listener);
+    },
+  };
+  const emit = (channel: string, payload: unknown) => {
+    for (const listener of listeners.get(channel) ?? []) listener({ sender: 'ipc-event' }, payload);
+  };
+  return { ipc, invoked, listeners, emit };
+}
+
+const EVENT_CHANNELS = new Set<string>([
+  IPC.searchScope.event,
+  IPC.assistant.event,
+  IPC.models.statusChanged,
+]);
+
+describe('createApi', () => {
+  it('forwards every call channel to ipcRenderer.invoke with its arguments', async () => {
+    const { ipc, invoked } = fakeIpc();
+    const api = createApi(ipc) as unknown as Record<
+      string,
+      Record<string, (...args: unknown[]) => Promise<unknown>>
+    >;
+
+    for (const [group, channels] of Object.entries(IPC)) {
+      for (const [method, channel] of Object.entries(channels)) {
+        if (EVENT_CHANNELS.has(channel)) continue;
+        const fn = api[group]?.[method];
+        expect(fn, `${group}.${method}`).toBeTypeOf('function');
+        await expect(fn?.('/Users/me/문서', 'x')).resolves.toEqual({ ok: true, value: channel });
+        expect(invoked.at(-1)).toEqual({ channel, args: ['/Users/me/문서', 'x'] });
+      }
+    }
+  });
+
+  it('delivers one event per message without the IPC event object, and stops after unsubscribe', () => {
+    const { ipc, emit, listeners } = fakeIpc();
+    const api = createApi(ipc);
+    const received: IndexEvent[] = [];
+
+    const unsubscribe = api.searchScope.onEvent((event) => received.push(event));
+    const started = { type: 'scan-started', jobId: 'job-1' } satisfies IndexEvent;
+    emit(IPC.searchScope.event, started);
+    unsubscribe();
+    emit(IPC.searchScope.event, { type: 'cancelled', jobId: 'job-1' });
+
+    expect(received).toEqual([started]);
+    expect(listeners.get(IPC.searchScope.event)?.size).toBe(0);
+  });
+
+  it('subscribes the answer and model events to their own channels', () => {
+    const { ipc, listeners } = fakeIpc();
+    const api = createApi(ipc);
+
+    api.assistant.onEvent(() => undefined);
+    api.models.onStatus(() => undefined);
+
+    expect(listeners.get(IPC.assistant.event)?.size).toBe(1);
+    expect(listeners.get(IPC.models.statusChanged)?.size).toBe(1);
+  });
+});

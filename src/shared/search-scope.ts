@@ -1,0 +1,65 @@
+import type { FileId } from './files';
+
+/**
+ * How a file or folder relates to the search scope, shown next to its name.
+ * `null` means the item is outside the search scope.
+ */
+export type ItemSearchState =
+  | { state: 'queued' }
+  | { state: 'busy' }
+  | { state: 'processed' }
+  | { state: 'failed'; reason: SkipReason }
+  | { state: 'indexed' }
+  | null;
+
+/**
+ * Why a document could not be added to the search scope. `no-text-layer` is a
+ * PDF without extractable text, such as a scanned document.
+ */
+export type SkipReason = 'no-text-layer' | 'empty' | 'access-denied' | 'too-large' | 'unreadable';
+
+export type JobStatus = 'waiting' | 'scanning' | 'running' | 'done' | 'cancelled' | 'failed';
+
+/** A request to bring part of the search scope up to date. */
+export interface IndexJob {
+  id: string;
+  /** The included item the job covers, or null when it refreshes the whole search scope. */
+  rootPath: string | null;
+  status: JobStatus;
+  /** Documents whose text changed and will be processed. Known after scanning. */
+  total: number;
+  /** Documents processed so far. */
+  done: number;
+  /** The document being processed now. */
+  currentPath: string | null;
+  /** Documents no longer present or no longer in scope, removed when the job publishes. */
+  removed: number;
+  /** Files in scope that are not TXT, Markdown, or PDF. They are found by file name only. */
+  other: number;
+  skipped: { fileId: FileId; path: string; reason: SkipReason }[];
+}
+
+/**
+ * Progress events from the indexing worker, forwarded by main. Each processed
+ * document produces one event. The index and the suggested questions change
+ * only at `published`, so a cancelled job leaves the previous version in place.
+ */
+export type IndexEvent =
+  | { type: 'job-queued'; job: IndexJob }
+  | { type: 'scan-started'; jobId: string }
+  | {
+      type: 'scan-finished';
+      jobId: string;
+      total: number;
+      removed: number;
+      other: number;
+      skipped: IndexJob['skipped'];
+    }
+  | { type: 'document-started'; jobId: string; fileId: FileId; path: string }
+  | { type: 'document-finished'; jobId: string; fileId: FileId; path: string }
+  | { type: 'document-skipped'; jobId: string; fileId: FileId; path: string; reason: SkipReason }
+  /** A file in scope moved or was renamed. Its index entry keeps its embeddings and changes path only. */
+  | { type: 'document-moved'; fileId: FileId; fromPath: string; toPath: string }
+  | { type: 'published'; jobId: string; indexVersion: number }
+  | { type: 'cancelled'; jobId: string }
+  | { type: 'failed'; jobId: string; message: string };

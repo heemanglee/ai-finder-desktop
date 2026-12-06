@@ -1,4 +1,4 @@
-import { contextBridge } from 'electron';
+import { contextBridge, ipcRenderer } from 'electron';
+import { createApi } from './api';
 
-// The API shared with the renderer. AIF-8 defines its functions and events in src/shared.
-contextBridge.exposeInMainWorld('aiFinder', {});
+contextBridge.exposeInMainWorld('aiFinder', createApi(ipcRenderer));

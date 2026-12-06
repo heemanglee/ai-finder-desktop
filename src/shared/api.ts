@@ -1,0 +1,66 @@
+import type {
+  AnswerEvent,
+  AskRequest,
+  AskStarted,
+  Conversation,
+  ConversationSummary,
+  ModelName,
+  ModelStatus,
+} from './assistant';
+import type { FileEntry, FolderListing, SidebarPlace, TextFile, TransferRequest } from './files';
+import type { Result } from './result';
+import type { IndexEvent, IndexJob, ItemSearchState } from './search-scope';
+
+/** Stops listening to an event. */
+export type Unsubscribe = () => void;
+
+/**
+ * The API the preload script exposes to the renderer as `window.aiFinder`.
+ * The renderer reaches files, search, and models only through these calls.
+ */
+export interface AiFinderApi {
+  files: {
+    sidebarPlaces(): Promise<Result<SidebarPlace[]>>;
+    listFolder(path: string): Promise<Result<FolderListing>>;
+    readText(path: string): Promise<Result<TextFile>>;
+    /** Fails with `already-exists` when the file changed on disk after `modifiedAt`. */
+    writeText(file: TextFile): Promise<Result<FileEntry>>;
+    copy(request: TransferRequest): Promise<Result<FileEntry[]>>;
+    move(request: TransferRequest): Promise<Result<FileEntry[]>>;
+    rename(path: string, newName: string): Promise<Result<FileEntry>>;
+    createFolder(parentPath: string, name: string): Promise<Result<FileEntry>>;
+    /** Moves items to the OS trash. Nothing is deleted permanently. */
+    trash(paths: string[]): Promise<Result<null>>;
+    openWithDefaultApp(path: string): Promise<Result<null>>;
+  };
+  searchScope: {
+    /** Adds the item to the search scope and starts a job, or refreshes it if already included. */
+    include(path: string): Promise<Result<IndexJob>>;
+    /** Removes the item from the search scope. Files are not deleted. */
+    exclude(path: string): Promise<Result<null>>;
+    /** Rechecks the whole search scope and processes only changed documents. */
+    refresh(): Promise<Result<IndexJob>>;
+    cancelJob(jobId: string): Promise<Result<null>>;
+    /** Recent jobs, newest first. */
+    jobs(): Promise<Result<IndexJob[]>>;
+    /** The state shown next to each name, for the given paths. */
+    itemStates(paths: string[]): Promise<Result<Record<string, ItemSearchState>>>;
+    onEvent(listener: (event: IndexEvent) => void): Unsubscribe;
+  };
+  assistant: {
+    ask(request: AskRequest): Promise<Result<AskStarted>>;
+    onEvent(listener: (event: AnswerEvent) => void): Unsubscribe;
+    /** Three questions for the folder, from the last published index version. */
+    suggestedQuestions(folderPath: string): Promise<Result<string[]>>;
+    /** The read-only summary shown above the file list. Null while it is not ready. */
+    folderSummary(folderPath: string): Promise<Result<string | null>>;
+    conversations(): Promise<Result<ConversationSummary[]>>;
+    conversation(id: string): Promise<Result<Conversation>>;
+  };
+  models: {
+    status(): Promise<Result<Record<ModelName, ModelStatus>>>;
+    /** Starts or resumes downloading both models. Progress arrives through `onStatus`. */
+    install(): Promise<Result<null>>;
+    onStatus(listener: (status: Record<ModelName, ModelStatus>) => void): Unsubscribe;
+  };
+}
