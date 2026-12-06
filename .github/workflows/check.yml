@@ -35,3 +35,29 @@ jobs:
         run: npm run unused
       - name: Unit tests
         run: npm test
+
+  platform-tests:
+    # Native modules (better-sqlite3, sqlite-vec) must load on both release targets.
+    name: Tests on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Unit tests with the search scale check
+        run: npx vitest run --silent=false
+        env:
+          AIF_SCALE: '1'
+      - name: Unit tests inside Electron's Node runtime
+        shell: bash
+        run: npx electron node_modules/vitest/vitest.mjs run --silent=false
+        env:
+          AIF_SCALE: '1'
+          ELECTRON_RUN_AS_NODE: '1'

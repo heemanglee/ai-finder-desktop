@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^24.19.4",
     "dependency-cruiser": "^18.9.0",
     "electron": "^45.6.1",
@@ -48,6 +49,8 @@
   },
   "main": "out/main/index.js",
   "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "sqlite-vec": "^0.1.9",
     "zod": "^4.6.7"
   }
 }
