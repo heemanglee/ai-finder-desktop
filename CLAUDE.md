@@ -1,1 +1,46 @@
-@AGENTS.md
+# AI Finder Desktop 작업 지침
+
+이 저장소는 AI Finder의 macOS·Windows 앱 코드다. 요구사항, 확정된 결정, 화면 기준은 상위 프로젝트 저장소(`ai-finder`)의 `docs/`에 있다. 작업 티켓은 Linear AIF 팀의 `ai-finder` 프로젝트에서 관리한다.
+
+## 기준 문서
+
+- MVP 명세: `docs/superpowers/specs/2026-12-06-ai-finder-mvp-design.md`. 기술 스택은 "기술 스택" 절, 모델은 "모델과 실행 방식" 절이 기준이다. 이 결정을 바꾸려면 먼저 사용자와 확정하고 명세를 고친다.
+- 화면 기준: `docs/prototypes/finder/`의 시안과 `SCREEN-CONTRACT.md`.
+
+## Node 버전
+
+- 개발·테스트용 Node 메이저 버전은 사용 중인 Electron에 들어 있는 Node 메이저 버전과 맞춘다. 지금은 Electron 45 → Node 24다.
+- Electron을 올리면 `.nvmrc`, `package.json`의 `engines.node`, `@types/node`를 함께 올린다. 확인: `ELECTRON_RUN_AS_NODE=1 npx electron -p process.versions.node`.
+- Node 버전을 바꾼 뒤에는 `npm rebuild` 또는 `npm ci`로 네이티브 모듈(`better-sqlite3` 등)을 다시 빌드한다.
+- Node 24의 npm 11에서 `npm ci` 뒤 `node_modules/electron/dist`가 없었다(설치 스크립트 경고와 함께, 2026-12-07). Electron을 실행하거나 Electron 안에서 테스트하기 전에 이 폴더가 있는지 확인한다.
+
+## 검사
+
+- `npm install` 후 Husky pre-commit 훅이 ESLint·Prettier(스테이징된 파일), 타입 검사, 프로세스 경계 검사를 실행한다. `--no-verify`로 건너뛰지 않는다.
+- PR을 만들기 전에 `npm run check`를 통과시킨다. GitHub Actions도 PR과 `main` push마다 같은 검사를 실행한다.
+- 검사 규칙을 끄거나 낮추지 않는다. 예외가 꼭 필요하면 해당 줄에만 이유와 함께 적용하고 사용자에게 알린다.
+
+## 프로세스 경계
+
+- renderer는 main 코드와 Node 모듈을 import하지 않는다. 파일·검색 기능은 preload API로만 쓴다.
+- renderer와 main이 주고받는 함수·데이터·이벤트 타입은 `src/shared/`에 둔다. main은 renderer에서 받은 입력을 zod로 검증한다.
+- 인덱싱 worker는 Electron `utilityProcess`로 실행하고 main과 메시지로만 통신한다.
+- 경계 규칙은 `.dependency-cruiser.cjs`에 있다. 새 폴더를 만들면 규칙이 그 폴더를 포함하는지 확인한다.
+
+## 화면
+
+- 시안의 `tokens.css`와 `finder.css`를 클래스 이름 그대로 옮긴 순수 CSS를 쓴다. Tailwind 같은 CSS 초기화 도구를 넣지 않는다.
+- 상태는 Zustand store에 둔다. preload로 들어오는 진행 이벤트는 store에 쓰고, 목록 전체를 다시 그리지 않고 바뀐 표시만 갱신한다.
+- 요소는 화면 계약의 접근성 이름(role과 name)을 그대로 쓴다. 화면 기준 비교 검사가 이 이름으로 요소를 찾는다.
+- 화면 문구에 "인덱싱"을 쓰지 않는다. "검색 대상에 포함", "검색 대상에서 제거", "검색 대상 새로 고침"으로 표현한다.
+
+## 모델
+
+- 임베딩(KURE-v1)과 답변 생성(Qwen3.5-4B)은 node-llama-cpp로 기기에서 실행한다. 문서 본문과 발췌를 외부로 보내지 않는다.
+- 모델 파일은 설치본에 넣지 않고 검색 기능 첫 사용 때 앱 데이터 폴더에 내려받아 SHA-256으로 검증한다. 모델이 없어도 파일 탐색과 파일 작업은 동작해야 한다.
+- 모델은 필요할 때만 올리고, 쓰지 않으면 모델을 실행하는 프로세스를 종료해 내린다.
+
+## 작업 티켓
+
+- 티켓을 시작하기 전에 본문의 범위, 완료 조건, "정해진 전제", blocked by 관계를 확인한다.
+- 완료 조건을 확인하는 테스트를 `tests/` 또는 해당 소스 옆 `*.test.ts`에 둔다.
