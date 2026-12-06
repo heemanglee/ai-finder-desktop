@@ -12,7 +12,8 @@
 - 개발·테스트용 Node 메이저 버전은 사용 중인 Electron에 들어 있는 Node 메이저 버전과 맞춘다. 지금은 Electron 45 → Node 24다.
 - Electron을 올리면 `.nvmrc`, `package.json`의 `engines.node`, `@types/node`를 함께 올린다. 확인: `ELECTRON_RUN_AS_NODE=1 npx electron -p process.versions.node`.
 - Node 버전을 바꾼 뒤에는 `npm rebuild` 또는 `npm ci`로 네이티브 모듈(`better-sqlite3` 등)을 다시 빌드한다.
-- Node 24의 npm 11에서 `npm ci` 뒤 `node_modules/electron/dist`가 없었다(설치 스크립트 경고와 함께, 2026-12-07). Electron을 실행하거나 Electron 안에서 테스트하기 전에 이 폴더가 있는지 확인한다.
+- Electron 45는 설치 스크립트가 없어 `npm ci` 직후에는 `node_modules/electron/dist`가 없고, `npx electron`을 처음 실행할 때 내려받는다. 비어 있어도 설치 실패가 아니다.
+- npm 11은 `better-sqlite3` 설치 스크립트를 실행하지 않는다는 경고(`install-scripts`)를 낸다. `better-sqlite3`는 패키지에 든 prebuild를 쓰므로 Node와 Electron 모두에서 동작한다.
 
 ## 검사
 
