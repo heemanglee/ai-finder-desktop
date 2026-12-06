@@ -35,9 +35,19 @@ Run `npm install` once after cloning. It installs the Git hooks through Husky.
 
 Before each commit, the pre-commit hook runs ESLint and Prettier on staged files, then the type check and the process boundary check. A failed check stops the commit. On every pull request and every push to `main`, GitHub Actions runs `.github/workflows/check.yml`, which runs all of the checks.
 
+## Running the app
+
+| Command         | What it does                                                                       |
+| --------------- | ---------------------------------------------------------------------------------- |
+| `npm run dev`   | Starts the renderer dev server and opens the app window with hot reload            |
+| `npm run build` | Builds the main process, preload script, indexing worker, and renderer into `out/` |
+| `npm start`     | Opens the app from the last build                                                  |
+
+The main process opens one 1280 × 800 window and starts the indexing worker as an Electron `utilityProcess`. The worker stops when the app quits. The renderer runs sandboxed with context isolation and reaches the rest of the app only through the preload API.
+
 ## Development status
 
-The source and test directories and the check tooling are in place. The app skeleton and the scripts for running and building the app are still pending. The project MVP specification defines the requirements and acceptance criteria for implementation.
+The app skeleton, build scripts, and check tooling are in place. The renderer still shows a placeholder, and the preload API is empty until its contract is defined. The project MVP specification defines the requirements and acceptance criteria for implementation.
 
 ## Source layout
 
@@ -50,6 +60,6 @@ The source and test directories and the check tooling are in place. The app skel
 | `src/shared/`           | Types and validation rules for search results and job status shared across processes                                   |
 | `tests/`                | Tests for file browsing, indexing, and opening an original file from search results                                    |
 
-When a user clicks **Refresh index**, the interface sends a request through the preload API. The main process starts the indexing worker, which extracts text and generates embeddings. The interface displays progress so the user can continue browsing other folders during the update.
+When a user chooses **Include in search** or **Refresh search scope**, the interface sends a request through the preload API. The main process starts the indexing worker, which extracts text and generates embeddings. The interface displays progress so the user can continue browsing other folders during the update.
 
-Run builds and tests from the root of this desktop app repository once the scripts are available.
+Run builds and tests from the root of this desktop app repository.
