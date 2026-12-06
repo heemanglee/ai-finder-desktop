@@ -1,22 +1,22 @@
 # AI Finder Desktop
 
-macOS와 Windows용 AI Finder 앱을 개발하는 디렉토리입니다. Electron과 TypeScript를 사용하고, 탐색 화면은 React로 구현할 예정입니다. 화면, 로컬 파일 서비스, 인덱싱 작업을 하나의 데스크톱 앱으로 빌드하고 배포하는 구조입니다.
+This directory contains the project layout for the macOS and Windows app. The planned stack is Electron and TypeScript with a React interface. The interface, local file services, and indexing worker will ship together as one desktop application.
 
-## 개발 상태
+## Development status
 
-현재는 소스와 테스트를 배치할 디렉토리까지 준비한 상태입니다. 앱 실행이나 테스트에 필요한 패키지 설정과 스크립트는 구현 전입니다. 기능을 구현할 때는 [MVP 명세의 요구사항과 완료 조건](../docs/superpowers/specs/2026-12-06-ai-finder-mvp-design.md)을 기준으로 삼습니다.
+The source and test directories are in place. Package configuration and scripts for running and testing the app are still pending. The [MVP specification](../docs/superpowers/specs/2026-12-06-ai-finder-mvp-design.md) defines the requirements and acceptance criteria for implementation.
 
-## 코드 배치
+## Source layout
 
-| 경로 | 담당할 코드 |
+| Path | Responsibility |
 | --- | --- |
-| `src/renderer/` | Finder 형태의 파일 목록, 폴더 요약 바, 검색 패널, 인덱싱 진행 상태를 표시하는 React 화면 |
-| `src/preload/` | 폴더 조회, 원본 열기, 검색, 갱신 요청 등 화면에서 호출할 수 있는 제한된 API |
-| `src/main/` | 앱과 창의 생명주기, OS 파일 작업, 검색 요청 처리, 인덱싱 작업 시작·취소 |
-| `src/workers/indexing/` | 하위 폴더 순회, 파일 변경 확인, 지원 문서의 본문 추출과 임베딩, 인덱스 갱신 |
-| `src/shared/` | 프로세스 간에 주고받는 검색 결과와 작업 상태의 타입 및 검증 규칙 |
-| `tests/` | 파일 탐색, 인덱싱, 검색 결과에서 원본 열기까지 검증하는 테스트 |
+| `src/renderer/` | React views for the Finder-style file list, folder summary bar, search panel, and indexing progress |
+| `src/preload/` | The limited API available to the interface for listing folders, opening files, searching, and requesting index updates |
+| `src/main/` | App and window lifecycle, operating system file operations, search requests, and starting or cancelling indexing jobs |
+| `src/workers/indexing/` | Scanning subfolders, detecting file changes, extracting text, generating embeddings, and updating the index |
+| `src/shared/` | Types and validation rules for search results and job status shared across processes |
+| `tests/` | Tests for file browsing, indexing, and opening an original file from search results |
 
-예를 들어 사용자가 **인덱스 갱신**을 누르면 화면은 preload API로 요청하고, main은 인덱싱 워커를 시작합니다. 본문 추출과 임베딩은 워커가 처리하고 화면에는 진행 상태를 표시해, 작업 중에도 사용자가 다른 폴더를 탐색할 수 있도록 합니다.
+When a user clicks **Refresh index**, the interface sends a request through the preload API. The main process starts the indexing worker, which extracts text and generates embeddings. The interface displays progress so the user can continue browsing other folders during the update.
 
-빌드와 테스트의 작업 디렉토리는 `desktop/`입니다. 문서와 코드는 상위 프로젝트의 Git 저장소에서 함께 관리합니다. [프로젝트 README](../README.md) · [작업 지침](../AGENTS.md)
+The working directory for builds and tests is `desktop/`. The project root is the Git repository for both documentation and code. See the [project README](../README.md) and [project guidelines](../AGENTS.md).
