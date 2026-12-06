@@ -46,5 +46,8 @@
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
   },
-  "main": "out/main/index.js"
+  "main": "out/main/index.js",
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
 }

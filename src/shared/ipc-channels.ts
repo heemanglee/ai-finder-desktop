@@ -1,0 +1,40 @@
+/**
+ * IPC channel names shared by the preload script and the main process. Calls
+ * use `ipcRenderer.invoke`, and events use `webContents.send`.
+ */
+export const IPC = {
+  files: {
+    sidebarPlaces: 'files:sidebarPlaces',
+    listFolder: 'files:listFolder',
+    readText: 'files:readText',
+    writeText: 'files:writeText',
+    copy: 'files:copy',
+    move: 'files:move',
+    rename: 'files:rename',
+    createFolder: 'files:createFolder',
+    trash: 'files:trash',
+    openWithDefaultApp: 'files:openWithDefaultApp',
+  },
+  searchScope: {
+    include: 'searchScope:include',
+    exclude: 'searchScope:exclude',
+    refresh: 'searchScope:refresh',
+    cancelJob: 'searchScope:cancelJob',
+    jobs: 'searchScope:jobs',
+    itemStates: 'searchScope:itemStates',
+    event: 'searchScope:event',
+  },
+  assistant: {
+    ask: 'assistant:ask',
+    suggestedQuestions: 'assistant:suggestedQuestions',
+    folderSummary: 'assistant:folderSummary',
+    conversations: 'assistant:conversations',
+    conversation: 'assistant:conversation',
+    event: 'assistant:event',
+  },
+  models: {
+    status: 'models:status',
+    install: 'models:install',
+    statusChanged: 'models:statusChanged',
+  },
+} as const;
