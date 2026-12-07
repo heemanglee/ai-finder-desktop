@@ -50,6 +50,7 @@ export function createApi(ipc: IpcRendererLike): AiFinderApi {
       confirmJob: call(IPC.searchScope.confirmJob),
       jobs: call(IPC.searchScope.jobs),
       itemStates: call(IPC.searchScope.itemStates),
+      includedItems: call(IPC.searchScope.includedItems),
       onEvent: (listener) => subscribe(IPC.searchScope.event, listener),
     },
     assistant: {

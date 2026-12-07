@@ -23,6 +23,7 @@ export const IPC = {
     confirmJob: 'searchScope:confirmJob',
     jobs: 'searchScope:jobs',
     itemStates: 'searchScope:itemStates',
+    includedItems: 'searchScope:includedItems',
     event: 'searchScope:event',
   },
   assistant: {

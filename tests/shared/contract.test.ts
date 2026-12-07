@@ -1,7 +1,13 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type { AiFinderApi } from '../../src/shared/api';
 import type { ApiErrorCode, Result } from '../../src/shared/result';
-import type { IndexEvent, IndexJob, JobStatus, SkipReason } from '../../src/shared/search-scope';
+import type {
+  IncludedItem,
+  IndexEvent,
+  IndexJob,
+  JobStatus,
+  SkipReason,
+} from '../../src/shared/search-scope';
 
 // These checks run in `npm run typecheck`. They pin the identifiers fixed in
 // docs/superpowers/specs/2026-12-07-preload-api.md of the project repository.
@@ -37,5 +43,12 @@ describe('preload API contract', () => {
 
   it('skips documents that are only temporarily unavailable', () => {
     expectTypeOf<'temporarily-unavailable'>().toExtend<SkipReason>();
+  });
+
+  it('lists included items with the paths excluded inside them', () => {
+    expectTypeOf<IncludedItem>().toEqualTypeOf<{ path: string; excludedPaths: string[] }>();
+    expectTypeOf<AiFinderApi['searchScope']['includedItems']>().toEqualTypeOf<
+      () => Promise<Result<IncludedItem[]>>
+    >();
   });
 });

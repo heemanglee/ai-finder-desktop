@@ -77,6 +77,15 @@ describe('createApi', () => {
     expect(invoked).toEqual([{ channel: 'searchScope:confirmJob', args: ['job-1'] }]);
   });
 
+  it('asks for the included items without arguments', async () => {
+    const { ipc, invoked } = fakeIpc();
+    const api = createApi(ipc);
+
+    await api.searchScope.includedItems();
+
+    expect(invoked).toEqual([{ channel: 'searchScope:includedItems', args: [] }]);
+  });
+
   it('delivers the large folder confirmation request as an event', () => {
     const { ipc, emit } = fakeIpc();
     const api = createApi(ipc);

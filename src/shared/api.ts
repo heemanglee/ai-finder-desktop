@@ -9,7 +9,7 @@ import type {
 } from './assistant';
 import type { FileEntry, FolderListing, SidebarPlace, TextFile, TransferRequest } from './files';
 import type { Result } from './result';
-import type { IndexEvent, IndexJob, ItemSearchState } from './search-scope';
+import type { IncludedItem, IndexEvent, IndexJob, ItemSearchState } from './search-scope';
 
 /** Stops listening to an event. */
 export type Unsubscribe = () => void;
@@ -53,6 +53,11 @@ export interface AiFinderApi {
     confirmJob(jobId: string): Promise<Result<IndexJob>>;
     /** Recent jobs, newest first. */
     jobs(): Promise<Result<IndexJob[]>>;
+    /**
+     * The items included in the search scope. The renderer reloads the list
+     * after `include` and `exclude` finish.
+     */
+    includedItems(): Promise<Result<IncludedItem[]>>;
     /** The state shown next to each name, for the given paths. */
     itemStates(paths: string[]): Promise<Result<Record<string, ItemSearchState>>>;
     onEvent(listener: (event: IndexEvent) => void): Unsubscribe;

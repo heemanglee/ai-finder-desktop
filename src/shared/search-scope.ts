@@ -35,6 +35,15 @@ export type SkipReason =
 export type JobStatus =
   'waiting' | 'scanning' | 'awaiting-confirmation' | 'running' | 'done' | 'cancelled' | 'failed';
 
+/**
+ * An item the user included in the search scope, with the paths inside it the
+ * user excluded separately. Listed under "포함한 항목" in the search scope popover.
+ */
+export interface IncludedItem {
+  path: string;
+  excludedPaths: string[];
+}
+
 /** A request to bring part of the search scope up to date. */
 export interface IndexJob {
   id: string;
