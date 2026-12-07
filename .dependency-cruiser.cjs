@@ -27,6 +27,14 @@ module.exports = {
       to: { path: '^src/(main|renderer|workers)' },
     },
     {
+      name: 'preload-only-electron',
+      comment:
+        'A sandboxed preload script can require only electron, and electron-vite leaves other packages out of the preload bundle. Nothing the preload reaches, including the mock preload, may use another package such as zod.',
+      severity: 'error',
+      from: { path: '^src/preload' },
+      to: { path: 'node_modules', pathNot: 'node_modules/electron/', reachable: true },
+    },
+    {
       name: 'main-not-renderer',
       severity: 'error',
       from: { path: '^src/main' },
