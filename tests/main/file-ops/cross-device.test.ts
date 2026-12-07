@@ -1,9 +1,11 @@
 import {
+  type BigIntStats,
   existsSync,
   lstatSync,
   readdirSync,
   readFileSync,
   rmSync,
+  type Stats,
   statSync,
   symlinkSync,
   utimesSync,
@@ -16,11 +18,16 @@ import { canTestPermissions, errorOf, TempTree, value } from './helpers';
 
 // A move between drives cannot be made in one temporary folder, so `rename`
 // fails with EXDEV here as it does when the destination is on another drive.
-// `afterCp` runs after each `cp` call with the path just copied, standing in
-// for another app that changes the original while it is being copied.
+// `afterCp` runs after each `cp` call (the items of a folder) and
+// `afterCopyFile` after each `copyFile` call (a single file) with the path just
+// copied, standing in for another app that changes the original while it is
+// being copied. `coarseTimes` makes `lstat` report the given times for paths
+// below a folder, as a disk that keeps times in whole seconds (FAT, HFS+) does.
 const fsHooks = vi.hoisted(() => ({
   crossDevice: false,
   afterCp: undefined as ((source: string) => void) | undefined,
+  afterCopyFile: undefined as ((source: string) => void) | undefined,
+  coarseTimes: undefined as { below: string; timeMs: number } | undefined,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -34,6 +41,35 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     cp: async (...args: Parameters<typeof actual.cp>) => {
       await actual.cp(...args);
       fsHooks.afterCp?.(String(args[0]));
+    },
+    copyFile: async (...args: Parameters<typeof actual.copyFile>) => {
+      await actual.copyFile(...args);
+      fsHooks.afterCopyFile?.(String(args[0]));
+    },
+    lstat: async (path: string, options?: { bigint?: boolean }) => {
+      const coarse = fsHooks.coarseTimes;
+      if (!coarse || !path.startsWith(coarse.below)) return actual.lstat(path, options);
+      const { timeMs } = coarse;
+      const time = new Date(timeMs);
+      if (!options?.bigint) {
+        const stat = await actual.lstat(path);
+        return Object.assign(Object.create(stat) as Stats, {
+          mtimeMs: timeMs,
+          ctimeMs: timeMs,
+          mtime: time,
+          ctime: time,
+        });
+      }
+      const stat = await actual.lstat(path, { bigint: true });
+      const ns = BigInt(timeMs) * 1_000_000n;
+      return Object.assign(Object.create(stat) as BigIntStats, {
+        mtimeNs: ns,
+        ctimeNs: ns,
+        mtimeMs: BigInt(timeMs),
+        ctimeMs: BigInt(timeMs),
+        mtime: time,
+        ctime: time,
+      });
     },
   };
 });
@@ -60,6 +96,8 @@ beforeEach(() => {
 afterEach(() => {
   fsHooks.crossDevice = false;
   fsHooks.afterCp = undefined;
+  fsHooks.afterCopyFile = undefined;
+  fsHooks.coarseTimes = undefined;
   tree.remove();
 });
 
@@ -218,6 +256,145 @@ describe('FileOps.move across drives', () => {
     expect(error.code).toBe('internal');
     expect(readFileSync(plan, 'utf8')).toBe('v2');
     expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('v1');
+  });
+
+  it('keeps a just-saved original file edited to the same size right after it was copied', async () => {
+    const plan = tree.file('a/docs/plan.md', 'v1');
+    tree.file('a/docs/other.md', 'other');
+    const destination = tree.folder('b');
+    fsHooks.afterCp = (source) => {
+      if (source === plan) writeFileSync(plan, 'v2');
+    };
+
+    const error = errorOf(
+      await makeOps().move({ sources: [tree.path('a/docs')], destinationFolder: destination }),
+    );
+
+    expect(error).toMatchObject({ code: 'internal', path: tree.path('a/docs') });
+    expect(error.message).toContain(plan);
+    expect(readFileSync(plan, 'utf8')).toBe('v2');
+    expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('v1');
+    expect(readFileSync(tree.path('b/docs/other.md'), 'utf8')).toBe('other');
+    expect(existsSync(tree.path('a/docs/other.md'))).toBe(false);
+  });
+
+  it('keeps a just-saved original file edited to the same size right after a single-file copy', async () => {
+    const plan = tree.file('a/plan.md', 'v1');
+    const destination = tree.folder('b');
+    fsHooks.afterCopyFile = (source) => {
+      if (source === plan) writeFileSync(plan, 'v2');
+    };
+
+    const error = errorOf(
+      await makeOps().move({ sources: [plan], destinationFolder: destination }),
+    );
+
+    expect(error).toMatchObject({ code: 'internal', path: plan });
+    expect(readFileSync(plan, 'utf8')).toBe('v2');
+    expect(readFileSync(tree.path('b/plan.md'), 'utf8')).toBe('v1');
+    expect(changes).toEqual([{ type: 'created', paths: [tree.path('b/plan.md')] }]);
+  });
+
+  it('keeps an original file whose same-size edit put the old modification time back', async () => {
+    const plan = tree.file('a/docs/plan.md', 'v1');
+    // A whole second, so the time put back below is exactly the same.
+    const saved = new Date(Math.floor(Date.now() / 1000) * 1000 - 7 * 24 * 60 * 60 * 1000);
+    utimesSync(plan, saved, saved);
+    const destination = tree.folder('b');
+    fsHooks.afterCp = (source) => {
+      if (source !== plan) return;
+      writeFileSync(plan, 'v2');
+      utimesSync(plan, saved, saved);
+    };
+
+    const error = errorOf(
+      await makeOps().move({ sources: [tree.path('a/docs')], destinationFolder: destination }),
+    );
+
+    // Size and modification time match, so only the change time tells the edit apart.
+    expect(error.code).toBe('internal');
+    expect(readFileSync(plan, 'utf8')).toBe('v2');
+    expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('v1');
+  });
+
+  it('removes just-saved originals when nothing changes them during the move', async () => {
+    const report = tree.file('a/report.txt', 'report');
+    tree.file('a/docs/plan.md', 'plan');
+    const destination = tree.folder('b');
+
+    value(
+      await makeOps().move({
+        sources: [report, tree.path('a/docs')],
+        destinationFolder: destination,
+      }),
+    );
+
+    expect(readFileSync(tree.path('b/report.txt'), 'utf8')).toBe('report');
+    expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('plan');
+    expect(existsSync(report)).toBe(false);
+    expect(existsSync(tree.path('a/docs'))).toBe(false);
+  });
+
+  describe('from a disk that keeps times in whole seconds', () => {
+    /** Gives the files of `a` the time `timeMs`, both on disk and as `lstat` reports it. */
+    function coarseTimes(timeMs: number, ...files: string[]): void {
+      for (const file of files) utimesSync(file, new Date(timeMs), new Date(timeMs));
+      fsHooks.coarseTimes = { below: tree.path('a'), timeMs };
+    }
+
+    it('keeps a just-saved original file whose same-size edit kept the same time', async () => {
+      const plan = tree.file('a/docs/plan.md', 'v1');
+      // Saved in this very second: an edit within it gets the same time on such a disk.
+      const now = Math.ceil(Date.now() / 1000) * 1000;
+      coarseTimes(now, plan);
+      const destination = tree.folder('b');
+      fsHooks.afterCp = (source) => {
+        if (source !== plan) return;
+        writeFileSync(plan, 'v2');
+        utimesSync(plan, new Date(now), new Date(now));
+      };
+
+      const error = errorOf(
+        await makeOps().move({ sources: [tree.path('a/docs')], destinationFolder: destination }),
+      );
+
+      expect(error.code).toBe('internal');
+      expect(readFileSync(plan, 'utf8')).toBe('v2');
+      expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('v1');
+    });
+
+    it('keeps a just-saved original file in both places, since an edit could not be told apart', async () => {
+      const plan = tree.file('a/plan.md', 'v1');
+      coarseTimes(Math.ceil(Date.now() / 1000) * 1000, plan);
+      const destination = tree.folder('b');
+
+      const error = errorOf(
+        await makeOps().move({ sources: [plan], destinationFolder: destination }),
+      );
+
+      expect(error.code).toBe('internal');
+      expect(readFileSync(plan, 'utf8')).toBe('v1');
+      expect(readFileSync(tree.path('b/plan.md'), 'utf8')).toBe('v1');
+    });
+
+    it('removes an original saved earlier', async () => {
+      const report = tree.file('a/report.txt', 'report');
+      const plan = tree.file('a/docs/plan.md', 'plan');
+      coarseTimes(Math.floor(Date.now() / 1000) * 1000 - 60_000, report, plan);
+      const destination = tree.folder('b');
+
+      value(
+        await makeOps().move({
+          sources: [report, tree.path('a/docs')],
+          destinationFolder: destination,
+        }),
+      );
+
+      expect(readFileSync(tree.path('b/report.txt'), 'utf8')).toBe('report');
+      expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('plan');
+      expect(existsSync(report)).toBe(false);
+      expect(existsSync(tree.path('a/docs'))).toBe(false);
+    });
   });
 
   it('still removes the original when the destination keeps modification times in coarser steps', async () => {

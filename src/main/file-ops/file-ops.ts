@@ -1,4 +1,4 @@
-import { constants, type BigIntStats, type Stats } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import {
   access,
   chmod,
@@ -311,11 +311,12 @@ export class FileOps {
 
   /**
    * Moves with one OS rename, which keeps the FileId. Across drives the OS
-   * cannot rename, so the item is copied and the original removed only after
-   * the copy is complete, and only the parts that still match the copy. Once
-   * removing the original has started, the copy is never removed: a failure,
-   * or a part another app changed meanwhile, leaves the whole item in the copy
-   * and the rest in the original, and fails with a `PartialMoveError`.
+   * cannot rename, so the state of every item of the original is recorded, the
+   * item is copied, and the original is removed only after the copy is
+   * complete, and only the parts that are still as recorded and match the
+   * copy. Once removing the original has started, the copy is never removed: a
+   * failure, or a part another app changed meanwhile, leaves the whole item in
+   * the copy and the rest in the original, and fails with a `PartialMoveError`.
    */
   private async moveItem(source: Item, target: string): Promise<void> {
     try {
@@ -327,9 +328,10 @@ export class FileOps {
     // The original is removed from this folder at the end. Checking first
     // fails before any copying when that is sure to fail.
     await access(dirname(source.path), constants.W_OK);
+    const recorded = await recordOriginal(source.path);
     await createCopy(source, target);
     try {
-      await removeCopiedOriginal(source.path, target);
+      await removeCopiedOriginal(source.path, target, recorded);
     } catch (error) {
       throw new PartialMoveError(error, source.path, target);
     }
@@ -435,42 +437,87 @@ async function allowRemoving(path: string): Promise<void> {
 }
 
 /**
- * How far apart the modification times of an original file and its copy may
- * be for the two to count as the same file. A copy takes the original's time,
- * but the destination may keep times in coarser steps: FAT keeps them in
- * 2-second steps and may round up or down, so a copy can be up to 2 seconds
- * off. A file changed during the move gets the time of that change, which is
- * normally further away, and a changed size is caught on its own.
+ * The coarsest step in which a disk keeps times: FAT keeps modification times
+ * in 2-second steps and may round up or down. A copy takes the original's
+ * modification time, but on such a disk it can be up to this far off, so a
+ * file and its copy count as the same within it. For the same reason, an edit
+ * to an original on such a disk can keep the time it already had when it lands
+ * within this long of it.
  */
-const SAME_TIME_TOLERANCE_MS = 2000;
+const TIME_STEP_NS = 2000n * 1_000_000n;
+
+const MS_NS = 1_000_000n;
+
+/** The state of each item of an original, recorded right before it is copied. */
+interface RecordedOriginal {
+  /** When recording started, as nanoseconds since the epoch. */
+  startedNs: bigint;
+  items: Map<string, BigIntStats>;
+}
+
+/**
+ * Records `lstat` of the original and of everything in it, without following
+ * links. An item that disappears while it is recorded is left out, so it is
+ * never removed later; the copy will not have it either.
+ */
+async function recordOriginal(path: string): Promise<RecordedOriginal> {
+  const recorded: RecordedOriginal = { startedNs: BigInt(Date.now()) * MS_NS, items: new Map() };
+  const record = async (item: string, top: boolean): Promise<void> => {
+    let stat: BigIntStats;
+    try {
+      stat = await lstat(item, { bigint: true });
+    } catch (error) {
+      if (!top && errorCode(error) === 'ENOENT') return;
+      throw error;
+    }
+    recorded.items.set(item, stat);
+    if (stat.isDirectory())
+      for (const child of await readdir(item)) await record(join(item, child), false);
+  };
+  await record(path, true);
+  return recorded;
+}
 
 /**
  * Removes the original of a finished cross-drive copy, going by what the copy
- * holds. An item is removed only while it still matches its copy: a file of
- * the same size and modification time, a link to the same target, or a real
- * folder, never a link to one, which is walked and removed once empty. An item
- * that differs, or a folder that gained an item, is kept and the walk goes on,
- * so the original ends up holding only what changed. Then it fails with
- * `OriginalChangedError`. Any other error stops the walk at once.
+ * holds. An item is removed only while it is unchanged since it was recorded
+ * and still matches its copy: a file of the same size and modification time, a
+ * link to the same target, or a real folder, never a link to one, which is
+ * walked and removed once empty. An item that differs, or a folder that gained
+ * an item, is kept and the walk goes on, so the original ends up holding only
+ * what changed. Then it fails with `OriginalChangedError`. Any other error
+ * stops the walk at once.
  */
-async function removeCopiedOriginal(original: string, copy: string): Promise<void> {
+async function removeCopiedOriginal(
+  original: string,
+  copy: string,
+  recorded: RecordedOriginal,
+): Promise<void> {
   const changed: string[] = [];
-  await removeIfCopied(original, copy, changed);
+  await removeIfCopied(original, copy, recorded, changed);
   if (changed.length) throw new OriginalChangedError(changed);
 }
 
-/** Removes `original` if it matches `copy`, and tells whether it is gone. Adds kept items to `changed`. */
-async function removeIfCopied(original: string, copy: string, changed: string[]): Promise<boolean> {
-  const copied = await lstat(copy);
-  let current: Stats;
+/** Removes `original` if it is unchanged and matches `copy`, and tells whether it is gone. Adds kept items to `changed`. */
+async function removeIfCopied(
+  original: string,
+  copy: string,
+  recorded: RecordedOriginal,
+  changed: string[],
+): Promise<boolean> {
+  const copied = await lstat(copy, { bigint: true });
+  let current: BigIntStats;
   try {
-    current = await lstat(original);
+    current = await lstat(original, { bigint: true });
   } catch (error) {
     // Already gone, for example removed by another app.
     if (errorCode(error) === 'ENOENT') return true;
     throw error;
   }
-  if (!(await matchesCopy(original, current, copy, copied))) {
+  if (
+    !unchangedSince(recorded.items.get(original), current, recorded.startedNs) ||
+    !(await matchesCopy(original, current, copy, copied))
+  ) {
     changed.push(original);
     return false;
   }
@@ -481,7 +528,8 @@ async function removeIfCopied(original: string, copy: string, changed: string[])
   }
   let emptied = true;
   for (const child of (await readdir(copy)).sort())
-    if (!(await removeIfCopied(join(original, child), join(copy, child), changed))) emptied = false;
+    if (!(await removeIfCopied(join(original, child), join(copy, child), recorded, changed)))
+      emptied = false;
   if (!emptied) return false;
   try {
     await rmdir(original);
@@ -497,26 +545,59 @@ async function removeIfCopied(original: string, copy: string, changed: string[])
 }
 
 /**
+ * Whether an item of the original is still as it was recorded before copying.
+ * It must be the same item (device and inode or file ID), of the same kind,
+ * and, unless it is a folder, of the same size, modification time, and change
+ * time. A write changes the change time (`ctime`: the inode change time on
+ * macOS, NTFS `ChangeTime` on Windows), and no app can set it back, so an edit
+ * to the same size that also put the modification time back is caught.
+ * Comparing the item with itself on its own disk needs no clock and no
+ * tolerance. A folder's own times change as its items are removed, so a folder
+ * is judged by its items.
+ *
+ * A disk that keeps times in whole seconds or coarser (FAT, exFAT, HFS+) can
+ * give an edit the time the item already had, and FAT has no change time at
+ * all. Such times are whole milliseconds; for those, an item whose time is
+ * within one time step before the recording or later counts as changed. A file
+ * saved just before the move on such a disk then stays in the original as
+ * well: a copy too many, but no edit lost.
+ */
+function unchangedSince(
+  before: BigIntStats | undefined,
+  now: BigIntStats,
+  startedNs: bigint,
+): boolean {
+  // Not recorded: it appeared during the move.
+  if (!before) return false;
+  if (before.dev !== now.dev || before.ino !== now.ino || kindOf(before) !== kindOf(now))
+    return false;
+  if (now.isDirectory()) return true;
+  if (before.size !== now.size || before.mtimeNs !== now.mtimeNs || before.ctimeNs !== now.ctimeNs)
+    return false;
+  const coarse = now.mtimeNs % MS_NS === 0n && now.ctimeNs % MS_NS === 0n;
+  const latest = now.mtimeNs > now.ctimeNs ? now.mtimeNs : now.ctimeNs;
+  return !coarse || latest < startedNs - TIME_STEP_NS;
+}
+
+/**
  * Whether the original item is still what was copied. `lstat` never follows a
  * link, so a folder that became a link (to a place outside the move) differs
  * from its copy and is never walked into.
  */
 async function matchesCopy(
   original: string,
-  current: Stats,
+  current: BigIntStats,
   copy: string,
-  copied: Stats,
+  copied: BigIntStats,
 ): Promise<boolean> {
   if (kindOf(current) !== kindOf(copied)) return false;
   if (copied.isDirectory()) return true;
   if (copied.isSymbolicLink()) return (await readlink(original)) === (await readlink(copy));
-  return (
-    current.size === copied.size &&
-    Math.abs(current.mtimeMs - copied.mtimeMs) <= SAME_TIME_TOLERANCE_MS
-  );
+  const apart = current.mtimeNs - copied.mtimeNs;
+  return current.size === copied.size && (apart < 0n ? -apart : apart) <= TIME_STEP_NS;
 }
 
-function kindOf(stat: Stats): 'folder' | 'link' | 'file' | 'other' {
+function kindOf(stat: BigIntStats): 'folder' | 'link' | 'file' | 'other' {
   if (stat.isDirectory()) return 'folder';
   if (stat.isSymbolicLink()) return 'link';
   return stat.isFile() ? 'file' : 'other';
