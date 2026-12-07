@@ -122,6 +122,36 @@ button:disabled {
   height: 12px;
 }
 
+/* 사이드바 장소 */
+.sidebar h2 {
+  margin: 14px 8px 4px;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
+}
+.sidebar h2:first-child {
+  margin-top: 0;
+}
+.place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  text-align: left;
+}
+.place .icon {
+  color: var(--color-sidebar-icon);
+}
+.place:hover {
+  background: var(--color-hover);
+}
+.place.active {
+  background: var(--color-sidebar-selected);
+  font-weight: var(--font-weight-medium);
+}
+
 /* ---------- 툴바 ---------- */
 .content {
   flex: 1;
@@ -191,6 +221,241 @@ article {
   padding: 10px 12px 0;
 }
 
+.summary {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  background: var(--color-summary-bg);
+  border-radius: var(--radius-menu);
+  color: var(--color-text-summary);
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+}
+.summary .icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: var(--color-index-mark);
+}
+.summary span {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+#empty {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--color-text-tertiary);
+}
+#empty:empty {
+  display: none;
+}
+
+/* 파일·폴더 아이콘과 인덱싱 표시 */
+.file-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.file-icon svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.doc-page {
+  fill: var(--color-doc-page);
+  stroke: var(--color-doc-stroke);
+  stroke-width: 0.6;
+}
+.doc-fold {
+  fill: var(--color-doc-fold);
+  stroke: var(--color-doc-stroke);
+  stroke-width: 0.6;
+  stroke-linejoin: round;
+}
+.doc-label {
+  font: var(--font-weight-bold) 3.4px var(--font-family-base);
+  fill: var(--color-text-on-accent);
+  text-anchor: middle;
+}
+.index-mark {
+  display: inline-flex;
+  margin-left: 5px;
+  color: var(--color-index-mark);
+  vertical-align: -1px;
+}
+.index-mark .icon {
+  width: 11px;
+  height: 11px;
+}
+/* 인덱싱 상태 표시. 자리(.mark-slot)는 비어 있으면 상자를 만들지 않는다. */
+.mark-slot {
+  display: contents;
+}
+.index-mark .spinner {
+  width: 11px;
+  height: 11px;
+  border-width: 1.5px;
+  border-top-color: var(--color-index-mark);
+}
+.index-mark .queue-dot {
+  width: 8px;
+  height: 8px;
+  margin: 1.5px;
+  border: 1.5px solid var(--color-text-tertiary);
+  border-radius: 50%;
+}
+.index-mark.processed {
+  color: var(--color-text-tertiary);
+}
+.index-mark.processed .icon {
+  stroke-width: 2.4;
+}
+.index-mark.failed {
+  color: var(--color-warning);
+}
+.index-mark.failed .icon {
+  stroke-width: 1.8;
+}
+.spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--color-separator);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 목록 보기 ---------- */
+.list {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  white-space: nowrap;
+  table-layout: fixed;
+}
+.list th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 26px;
+  padding: 0;
+  background: var(--color-window-bg);
+  border-bottom: 1px solid var(--color-separator);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  text-align: left;
+}
+.list th button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 0;
+  border-left: 1px solid var(--color-separator);
+  text-align: left;
+}
+.list th:first-child button {
+  border-left: 0;
+  padding-left: 30px;
+}
+.list th[aria-sort='ascending'] button,
+.list th[aria-sort='descending'] button {
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+.list th:nth-child(1) {
+  width: 46%;
+}
+.list th:nth-child(2) {
+  width: 24%;
+}
+.list th:nth-child(3) {
+  width: 10%;
+}
+.list td {
+  height: var(--row-height);
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-secondary);
+}
+.list td:first-child {
+  color: var(--color-text);
+}
+.list tbody tr:nth-child(even) td {
+  background: var(--color-row-alt);
+}
+.list tbody tr td:first-child {
+  border-radius: var(--radius-small) 0 0 var(--radius-small);
+}
+.list tbody tr td:last-child {
+  border-radius: 0 var(--radius-small) var(--radius-small) 0;
+}
+.list tbody tr.chosen td {
+  background: var(--color-selection);
+  color: var(--color-text-on-accent);
+}
+.list tbody tr.chosen .index-mark,
+.list tbody tr.chosen .disclosure {
+  color: var(--color-text-on-accent);
+}
+.list tbody tr:focus-visible {
+  outline: none;
+}
+.list tbody tr:focus-visible td {
+  box-shadow: inset 0 0 0 2px var(--color-focus-ring);
+}
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.name-cell .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.disclosure {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--color-disclosure);
+}
+.disclosure .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+  transition: transform 0.12s;
+}
+.disclosure[aria-expanded='true'] .icon {
+  transform: rotate(90deg);
+}
+.disclosure-spacer {
+  width: 16px;
+  flex: none;
+}
+
 /* ---------- 경로 막대 ---------- */
 .pathbar {
   height: var(--pathbar-height);
@@ -204,6 +469,28 @@ article {
   color: var(--color-text-secondary);
   white-space: nowrap;
   overflow: hidden;
+}
+
+.pathbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 5px;
+}
+.pathbar button:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.pathbar button:last-child {
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+}
+.pathbar .sep {
+  width: 10px;
+  height: 10px;
+  color: var(--color-text-tertiary);
+  stroke-width: 2;
 }
 
 /* ---------- 검색 패널 ---------- */

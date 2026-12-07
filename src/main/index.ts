@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, ipcMain, utilityProcess } from 'electron';
+import { registerBrowseIpc } from './files/browse-ipc';
 import { IndexingWorker } from './indexing-worker';
 import { registerSearchScopeIpc } from './search-scope-ipc';
 import { createWindowOptions } from './window-options';
@@ -17,6 +18,8 @@ const indexingWorker = new IndexingWorker(() =>
 registerSearchScopeIpc(ipcMain, indexingWorker, (channel, payload) => {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, payload);
 });
+
+registerBrowseIpc(ipcMain, { platform: process.platform, getPath: (name) => app.getPath(name) });
 
 function createMainWindow(): void {
   const window = new BrowserWindow(

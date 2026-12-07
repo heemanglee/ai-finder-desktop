@@ -35,11 +35,25 @@ export interface Source {
 }
 
 /**
- * Events for one asked question. Sources arrive before the answer text, so the
- * cards can show while the answer is still being written.
+ * Events for one asked question. Stages arrive in the order `scope`, `match`,
+ * `answer`. Sources arrive before the answer text, so the cards can show while
+ * the answer is still being written. A failure while the scope is checked sends
+ * `failed` without `match`.
  */
 export type AnswerEvent =
-  | { type: 'stage'; requestId: string; stage: AnswerStage }
+  | { type: 'stage'; requestId: string; stage: 'scope' }
+  | {
+      type: 'stage';
+      requestId: string;
+      stage: 'match';
+      /**
+       * Files whose names are compared: every file below the conversation's
+       * folder and the attached items, of any format, each counted once.
+       * Folders are not counted. It is first known when the scope is checked.
+       */
+      candidateCount: number;
+    }
+  | { type: 'stage'; requestId: string; stage: 'answer' }
   | { type: 'sources'; requestId: string; sources: Source[] }
   | { type: 'answer-delta'; requestId: string; text: string }
   | { type: 'done'; requestId: string }
@@ -53,12 +67,47 @@ export interface ConversationSummary {
   lastAskedAt: string;
 }
 
-export interface ConversationTurn {
+/**
+ * Whether a source file of a saved answer can still be found. It is checked by
+ * `FileId` each time a conversation is opened, so a moved file is `available`
+ * at its current path.
+ */
+export type SourceFileState = 'available' | 'missing';
+
+/**
+ * A source in a saved conversation. When the file is `available`, `path`,
+ * `name`, and `relativeFolder` are its current values. When it is `missing`,
+ * they are the values saved with the answer. The other fields are always the
+ * saved values.
+ */
+export interface ConversationSource extends Source {
+  fileState: SourceFileState;
+}
+
+/**
+ * A question and, once it has been answered, its answer. A question is saved
+ * as `incomplete` when it is asked, and becomes `answered` before `done` is
+ * sent. It stays `incomplete` if the answer fails or the app quits.
+ */
+export type ConversationTurn = AnsweredTurn | IncompleteTurn;
+
+/** The fields every turn has, answered or not. */
+interface AskedQuestion {
   question: string;
   askedAt: string;
   attachedNames: string[];
+}
+
+interface AnsweredTurn extends AskedQuestion {
+  status: 'answered';
+  /** The whole answer. An answer that found nothing is answered with no sources. */
   answer: string;
-  sources: Source[];
+  sources: ConversationSource[];
+}
+
+/** A question whose answer failed, or was not finished when the app quit. It has no answer text. */
+interface IncompleteTurn extends AskedQuestion {
+  status: 'incomplete';
 }
 
 export interface Conversation extends ConversationSummary {

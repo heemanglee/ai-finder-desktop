@@ -31,6 +31,7 @@ Run `npm install` once after cloning. It installs the Git hooks through Husky. R
 | `npm run deps:check`   | Process boundaries in `.dependency-cruiser.cjs`, for example that the renderer imports neither main code nor Node modules |
 | `npm run unused`       | Unused files, exports, and dependencies with Knip                                                                         |
 | `npm test`             | Unit tests with Vitest                                                                                                    |
+| `npm run build:check`  | Builds the app as it ships and checks that `out/preload` and `out/renderer` contain no mock preload code or sample text   |
 | `npm run test:ui`      | Interface tests with Playwright against the renderer dev server, for example that the window regions match the prototype  |
 | `npm run check`        | All of the above                                                                                                          |
 
@@ -55,13 +56,25 @@ Before each commit, the pre-commit hook runs ESLint and Prettier on staged files
 | `npm run build`        | Builds the main process, preload script, indexing worker, and renderer into `out/`                                     |
 | `npm start`            | Opens the app from the last build                                                                                      |
 
+### Mock preload
+
+`AIF_PRELOAD` chooses what `window.aiFinder` is. `ipc` (the default) forwards each call to main. `mock` answers from the prototype's sample folders and files (`src/preload/mock/`), with the prototype's suggested questions, answers, and search scope progress (400 ms to scan, then 600 ms per document). It follows the same contract in `src/shared/`, including large folder confirmation, the included items list, `temporarily-unavailable` skips, and `modified-on-disk` saves.
+
+| Command                        | Preload                                                                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                  | IPC to main                                                                                                                                       |
+| `AIF_PRELOAD=mock npm run dev` | Mock, in the Electron window. The value is fixed when the preload is built, so a normal build leaves it out (`npm run build:check` verifies this) |
+| `npm run dev:renderer`         | Always the mock: a browser has no Electron preload, so the dev server loads `src/preload/mock/browser.ts` first                                   |
+
+The mock takes its times from `Date` and `setTimeout`, so a fixed clock (Playwright `page.clock`, Vitest fake timers) gives the same screens every run. `createMockApi(options)` changes the timings, lowers the 2,000-document confirmation threshold, or marks documents as temporarily unavailable for tests.
+
 The main process opens one 1280 × 800 window and starts the indexing worker as an Electron `utilityProcess`. The worker stops when the app quits. The renderer runs sandboxed with context isolation and reaches the rest of the app only through the preload API.
 
 Main starts the worker on the first search scope request, not at launch. The worker exits after three minutes without a queued job, which unloads the embedding model, and the next request starts it again. Main answers `searchScope.jobs()` from its own copy of the jobs, so the list stays available while the worker is down.
 
 ## Development status
 
-The app skeleton, build scripts, and check tooling are in place. The preload API contract is defined in `src/shared/`. The renderer draws the empty window frame (sidebar, toolbar, file view, assistant panel, and path bar) with styles ported from the prototype. The project MVP specification defines the requirements and acceptance criteria for implementation.
+The app skeleton, build scripts, and check tooling are in place. The preload API contract is defined in `src/shared/`. The renderer draws the window frame with styles ported from the prototype and shows the first folder read-only: sidebar places, folder name, summary bar, list view with search state marks, and path bar. Sorting, selection, the other views, and the panel come with later tickets. The project MVP specification defines the requirements and acceptance criteria for implementation.
 
 ## Source layout
 

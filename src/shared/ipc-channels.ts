@@ -5,6 +5,7 @@
 export const IPC = {
   files: {
     sidebarPlaces: 'files:sidebarPlaces',
+    startFolder: 'files:startFolder',
     listFolder: 'files:listFolder',
     readText: 'files:readText',
     writeText: 'files:writeText',

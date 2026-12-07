@@ -1,4 +1,9 @@
+import { useEffect } from 'react';
+import { FileView } from './FileView';
 import { IconSprite } from './Icon';
+import { PathBar } from './PathBar';
+import { Sidebar } from './Sidebar';
+import { useBrowserStore } from './store/browser-store';
 import { useUiStore } from './store/ui-store';
 import { Toolbar } from './Toolbar';
 
@@ -9,6 +14,11 @@ import { Toolbar } from './Toolbar';
  */
 export function App() {
   const panelOpen = useUiStore((state) => state.panelOpen);
+  const start = useBrowserStore((state) => state.start);
+
+  useEffect(() => {
+    void start();
+  }, [start]);
 
   return (
     <>
@@ -21,14 +31,19 @@ export function App() {
             <span></span>
             <span></span>
           </div>
+          <Sidebar />
         </nav>
         <section className="content">
           <Toolbar />
           <div className="body">
-            <article id="browser"></article>
+            <article id="browser">
+              <FileView />
+            </article>
             <aside id="panel" aria-label="파일 도우미" hidden={!panelOpen}></aside>
           </div>
-          <nav id="path" className="pathbar" aria-label="경로"></nav>
+          <nav id="path" className="pathbar" aria-label="경로">
+            <PathBar />
+          </nav>
         </section>
       </main>
     </>

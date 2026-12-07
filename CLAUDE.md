@@ -27,6 +27,7 @@
 - renderer는 main 코드와 Node 모듈을 import하지 않는다. 파일·검색 기능은 preload API로만 쓴다.
 - renderer와 main이 주고받는 함수·데이터·이벤트 타입은 `src/shared/`에 둔다. main은 renderer에서 받은 입력을 zod로 검증한다.
 - 인덱싱 worker는 Electron `utilityProcess`로 실행하고 main과 메시지로만 통신한다.
+- preload는 sandbox에서 실행되어 `electron` 외 패키지를 불러올 수 없다. preload와 mock preload(`src/preload/mock/`)가 닿는 코드에서 zod 같은 패키지를 쓰지 않는다(`preload-only-electron` 규칙).
 - 경계 규칙은 `.dependency-cruiser.cjs`에 있다. 새 폴더를 만들면 규칙이 그 폴더를 포함하는지 확인한다.
 
 ## 화면
@@ -34,6 +35,7 @@
 - 시안의 `tokens.css`와 `finder.css`를 클래스 이름 그대로 옮긴 순수 CSS를 쓴다. Tailwind 같은 CSS 초기화 도구를 넣지 않는다.
 - 상태는 Zustand store에 둔다. preload로 들어오는 진행 이벤트는 store에 쓰고, 목록 전체를 다시 그리지 않고 바뀐 표시만 갱신한다.
 - 요소는 화면 계약의 접근성 이름(role과 name)을 그대로 쓴다. 화면 기준 비교 검사가 이 이름으로 요소를 찾는다.
+- renderer 개발 서버(`npm run dev:renderer`)는 시안 샘플 데이터를 돌려주는 mock preload(`src/preload/mock/`)로 뜬다. Electron 창에서 mock을 쓰려면 `AIF_PRELOAD=mock npm run dev`. mock은 `src/shared/` 계약을 그대로 따르므로, 계약이 바뀌면 mock도 함께 고친다. 기본 빌드(`AIF_PRELOAD` 없음)에는 mock 코드와 샘플 문구가 남으면 안 된다. mock 파일의 최상위에 `[...].join()` 같은 호출식을 두면 번들러가 부작용을 우려해 빌드에 남기므로, 샘플 데이터는 함수 안에서 만든다. `npm run build:check`가 확인한다.
 - 시안 화면 기준 비교는 `npm run visual`로 돌린다. renderer 개발 서버를 띄우고 `docs/prototypes/finder/visual`의 검사를 `TARGET_URL`로 실행한다. 실패한 상태의 기준·결과·차이 이미지는 그 폴더의 `test-results/`에 남는다.
 - 화면 문구에 "인덱싱"을 쓰지 않는다. "검색 대상에 포함", "검색 대상에서 제거", "검색 대상 새로 고침"으로 표현한다.
 

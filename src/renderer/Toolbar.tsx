@@ -1,14 +1,16 @@
 import { Icon } from './Icon';
+import { useBrowserStore } from './store/browser-store';
 import { useUiStore } from './store/ui-store';
 
 export function Toolbar() {
   const panelOpen = useUiStore((state) => state.panelOpen);
   const togglePanel = useUiStore((state) => state.togglePanel);
+  const title = useBrowserStore((state) => state.view?.folder.name ?? '');
 
   return (
     <header className="toolbar">
       {/* Holds the folder name. It also pushes the capsules to the right edge. */}
-      <strong id="title"></strong>
+      <strong id="title">{title}</strong>
       <div className="capsule">
         <button
           id="toggle"
