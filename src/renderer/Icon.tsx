@@ -1,5 +1,7 @@
 // Icons are SVG symbols copied from docs/prototypes/finder/index.html.
 // The sprite is rendered once, and each icon refers to a symbol by id.
+// The place-desktop, place-documents, and place-downloads symbols are not in the
+// prototype (AIF-15). They are line icons drawn like the house and trash icons.
 
 export type IconName =
   | 'back'
@@ -11,6 +13,9 @@ export type IconName =
   | 'view-gallery'
   | 'panel'
   | 'house'
+  | 'place-desktop'
+  | 'place-documents'
+  | 'place-downloads'
   | 'folder-line'
   | 'trash'
   | 'sparkle'
@@ -63,6 +68,18 @@ export function IconSprite() {
       </symbol>
       <symbol id="i-house" viewBox="0 0 20 20">
         <path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8M8.5 16v-4.5h3V16" />
+      </symbol>
+      <symbol id="i-place-desktop" viewBox="0 0 20 20">
+        <rect x="2.5" y="3.5" width="15" height="10" rx="1.6" />
+        <path d="M10 13.5v3M6.5 16.5h7" />
+      </symbol>
+      <symbol id="i-place-documents" viewBox="0 0 20 20">
+        <path d="M11.5 2.5H6A1.5 1.5 0 0 0 4.5 4v12A1.5 1.5 0 0 0 6 17.5h8a1.5 1.5 0 0 0 1.5-1.5V6.5Z" />
+        <path d="M11.5 2.5v4h4" />
+      </symbol>
+      <symbol id="i-place-downloads" viewBox="0 0 20 20">
+        <circle cx="10" cy="10" r="7" />
+        <path d="M10 6.5v6.5M7 10.2l3 3 3-3" />
       </symbol>
       <symbol id="i-folder-line" viewBox="0 0 20 20">
         <path d="M2.5 6A1.5 1.5 0 0 1 4 4.5h3.6l1.6 1.8H16a1.5 1.5 0 0 1 1.5 1.5v7.2A1.5 1.5 0 0 1 16 16.5H4A1.5 1.5 0 0 1 2.5 15Z" />

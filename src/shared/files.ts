@@ -30,9 +30,9 @@ export interface FolderListing {
  * Which OS location a sidebar place is. Main decides it by comparing the path
  * with the OS locations, never by the name, which changes with the OS language.
  * The renderer picks the icon and the menu from it, and treats a value it does
- * not know as `folder`, so main can add values (AIF-15) before the renderer does.
+ * not know as `folder`, so main can add values before the renderer does.
  */
-export type PlaceRole = 'home' | 'trash' | 'folder';
+export type PlaceRole = 'home' | 'desktop' | 'documents' | 'downloads' | 'trash' | 'folder';
 
 /** A place in the sidebar, such as the home folder or Documents. */
 export interface SidebarPlace {

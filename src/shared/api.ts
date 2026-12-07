@@ -14,11 +14,20 @@ import type { IncludedItem, IndexEvent, IndexJob, ItemSearchState } from './sear
 /** Stops listening to an event. */
 export type Unsubscribe = () => void;
 
+/** The OS the app runs on. Every OS other than Windows counts as macOS. */
+export type AppPlatform = 'darwin' | 'win32';
+
 /**
  * The API the preload script exposes to the renderer as `window.aiFinder`.
  * The renderer reaches files, search, and models only through these calls.
  */
 export interface AiFinderApi {
+  /**
+   * The OS, a fixed value rather than a call. The renderer picks the shortcut
+   * keys and their labels (⌘ or Ctrl) and leaves room for the Windows window
+   * buttons by it.
+   */
+  readonly platform: AppPlatform;
   files: {
     sidebarPlaces(): Promise<Result<SidebarPlace[]>>;
     /**

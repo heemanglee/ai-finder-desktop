@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, screen } from 'electron';
 import { IndexingWorker } from './indexing-worker';
 import { createWindowOptions } from './window-options';
 
@@ -7,7 +7,11 @@ const indexingWorker = new IndexingWorker(join(import.meta.dirname, 'indexing-wo
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
-    createWindowOptions(process.platform, join(import.meta.dirname, '../preload/index.cjs')),
+    createWindowOptions(
+      process.platform,
+      join(import.meta.dirname, '../preload/index.cjs'),
+      screen.getPrimaryDisplay().workAreaSize,
+    ),
   );
   window.once('ready-to-show', () => {
     window.show();

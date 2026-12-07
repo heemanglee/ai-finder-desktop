@@ -37,7 +37,7 @@ const EVENT_CHANNELS = new Set<string>([
 describe('createApi', () => {
   it('forwards every call channel to ipcRenderer.invoke with its arguments', async () => {
     const { ipc, invoked } = fakeIpc();
-    const api = createApi(ipc) as unknown as Record<
+    const api = createApi(ipc, 'darwin') as unknown as Record<
       string,
       Record<string, (...args: unknown[]) => Promise<unknown>>
     >;
@@ -55,7 +55,7 @@ describe('createApi', () => {
 
   it('delivers one event per message without the IPC event object, and stops after unsubscribe', () => {
     const { ipc, emit, listeners } = fakeIpc();
-    const api = createApi(ipc);
+    const api = createApi(ipc, 'darwin');
     const received: IndexEvent[] = [];
 
     const unsubscribe = api.searchScope.onEvent((event) => received.push(event));
@@ -70,16 +70,25 @@ describe('createApi', () => {
 
   it('forwards confirmJob with the job id to its own channel', async () => {
     const { ipc, invoked } = fakeIpc();
-    const api = createApi(ipc);
+    const api = createApi(ipc, 'darwin');
 
     await api.searchScope.confirmJob('job-1');
 
     expect(invoked).toEqual([{ channel: 'searchScope:confirmJob', args: ['job-1'] }]);
   });
 
+  it('tells Windows apart from macOS by the preload process platform', () => {
+    const { ipc } = fakeIpc();
+
+    expect(createApi(ipc, 'win32').platform).toBe('win32');
+    expect(createApi(ipc, 'darwin').platform).toBe('darwin');
+    // Every other OS counts as macOS.
+    expect(createApi(ipc, 'linux').platform).toBe('darwin');
+  });
+
   it('asks for the start folder without arguments on its own channel', async () => {
     const { ipc, invoked } = fakeIpc();
-    const api = createApi(ipc);
+    const api = createApi(ipc, 'darwin');
 
     await api.files.startFolder();
 
@@ -88,7 +97,7 @@ describe('createApi', () => {
 
   it('asks for the included items without arguments', async () => {
     const { ipc, invoked } = fakeIpc();
-    const api = createApi(ipc);
+    const api = createApi(ipc, 'darwin');
 
     await api.searchScope.includedItems();
 
@@ -97,7 +106,7 @@ describe('createApi', () => {
 
   it('delivers the large folder confirmation request as an event', () => {
     const { ipc, emit } = fakeIpc();
-    const api = createApi(ipc);
+    const api = createApi(ipc, 'darwin');
     const received: IndexEvent[] = [];
 
     api.searchScope.onEvent((event) => received.push(event));
@@ -113,7 +122,7 @@ describe('createApi', () => {
 
   it('subscribes the answer and model events to their own channels', () => {
     const { ipc, listeners } = fakeIpc();
-    const api = createApi(ipc);
+    const api = createApi(ipc, 'darwin');
 
     api.assistant.onEvent(() => undefined);
     api.models.onStatus(() => undefined);

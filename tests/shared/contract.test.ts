@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { AiFinderApi } from '../../src/shared/api';
+import type { AiFinderApi, AppPlatform } from '../../src/shared/api';
 import type { AnswerEvent, AnswerStage } from '../../src/shared/assistant';
 import type { PlaceRole, SidebarPlace } from '../../src/shared/files';
 import { IPC } from '../../src/shared/ipc-channels';
@@ -56,7 +56,9 @@ describe('preload API contract', () => {
   });
 
   it('tells sidebar places apart by role, not by name', () => {
-    expectTypeOf<PlaceRole>().toEqualTypeOf<'home' | 'trash' | 'folder'>();
+    expectTypeOf<PlaceRole>().toEqualTypeOf<
+      'home' | 'desktop' | 'documents' | 'downloads' | 'trash' | 'folder'
+    >();
     expectTypeOf<SidebarPlace>().toEqualTypeOf<{
       section: 'favorites' | 'locations';
       name: string;
@@ -80,5 +82,11 @@ describe('preload API contract', () => {
       () => Promise<Result<string>>
     >();
     expectTypeOf(IPC.files.startFolder).toEqualTypeOf<'files:startFolder'>();
+  });
+
+  it('exposes the OS as a fixed value without an IPC channel', () => {
+    expectTypeOf<AppPlatform>().toEqualTypeOf<'darwin' | 'win32'>();
+    expectTypeOf<AiFinderApi['platform']>().toEqualTypeOf<AppPlatform>();
+    expectTypeOf(IPC).not.toHaveProperty('platform');
   });
 });

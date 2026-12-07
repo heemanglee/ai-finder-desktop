@@ -53,7 +53,8 @@ describe('list labels', () => {
       { name: 'ai-finder', path: '/홈/ai-finder' },
     ]);
     expect(pathSteps('C:\\Users\\me')).toEqual([
-      { name: 'C:', path: 'C:' },
+      // The drive step opens the drive root, not the current folder on drive C.
+      { name: 'C:', path: 'C:\\' },
       { name: 'Users', path: 'C:\\Users' },
       { name: 'me', path: 'C:\\Users\\me' },
     ]);

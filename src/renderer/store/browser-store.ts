@@ -4,7 +4,7 @@ import type { FileEntry, SidebarPlace } from '../../shared/files';
 import type { ApiError } from '../../shared/result';
 import type { ItemSearchState } from '../../shared/search-scope';
 import { aiFinder } from '../api';
-import { sortEntries } from '../format';
+import { pathSteps, sortEntries } from '../format';
 
 /** What the file view shows for one folder. */
 export interface FolderView {
@@ -44,10 +44,21 @@ interface BrowserState {
   places: SidebarPlace[];
   view: FolderView | null;
   error: ApiError | null;
-  /** Loads the sidebar and opens the first place, as the prototype opens ai-finder. */
+  /** Folders opened before the current one, the most recent last. */
+  backStack: string[];
+  /** Folders left with Back, the next one last. Opening another folder clears it. */
+  forwardStack: string[];
+  /** Loads the sidebar and opens the folder main starts in, without a history entry. */
   start: () => Promise<void>;
+  /** Opens a folder and records the current one in the history. */
   openFolder: (path: string) => Promise<void>;
+  goBack: () => Promise<void>;
+  goForward: () => Promise<void>;
+  /** Opens the folder that holds the current one. Does nothing at the top. */
+  goUp: () => Promise<void>;
 }
+
+type History = Pick<BrowserState, 'backStack' | 'forwardStack'>;
 
 let latestRequest = 0;
 
@@ -65,26 +76,69 @@ async function settle<T extends { ok: boolean }>(
   }
 }
 
-export const useBrowserStore = create<BrowserState>()((set, get) => ({
-  places: [],
-  view: null,
-  error: null,
-  start: async () => {
-    const places = await settle(() => aiFinder().files.sidebarPlaces());
-    if (!places.ok) {
-      set({ error: places.error });
-      return;
-    }
-    set({ places: places.value });
-    const first = places.value[0];
-    if (first) await get().openFolder(first.path);
-  },
-  openFolder: async (path) => {
+export const useBrowserStore = create<BrowserState>()((set, get) => {
+  /**
+   * Shows a folder and, once it has loaded, the history that leads to it. A folder
+   * that fails to load leaves the view and the history as they were.
+   */
+  const visit = async (path: string, history: History): Promise<void> => {
     // A slower answer for an earlier folder must not replace the folder opened last.
     const request = ++latestRequest;
     const result = await settle(() => loadFolderView(aiFinder(), path));
     if (request !== latestRequest) return;
-    if (result.ok) set({ view: result.view, error: null });
+    if (result.ok) set({ view: result.view, error: null, ...history });
     else set({ error: result.error });
-  },
-}));
+  };
+
+  return {
+    places: [],
+    view: null,
+    error: null,
+    backStack: [],
+    forwardStack: [],
+    start: async () => {
+      const api = aiFinder();
+      const [places, startFolder] = await Promise.all([
+        settle(() => api.files.sidebarPlaces()),
+        settle(() => api.files.startFolder()),
+      ]);
+      if (places.ok) set({ places: places.value });
+      if (startFolder.ok) await visit(startFolder.value, { backStack: [], forwardStack: [] });
+      const failed = !places.ok ? places : !startFolder.ok ? startFolder : null;
+      if (failed) set({ error: failed.error });
+    },
+    openFolder: async (path) => {
+      const { view, backStack, forwardStack } = get();
+      const current = view?.folder.path;
+      // Opening the current folder again reloads it without a history entry, as in the prototype.
+      if (current === undefined || current === path) {
+        await visit(path, { backStack, forwardStack });
+        return;
+      }
+      await visit(path, { backStack: [...backStack, current], forwardStack: [] });
+    },
+    goBack: async () => {
+      const { view, backStack, forwardStack } = get();
+      const target = backStack.at(-1);
+      if (!view || target === undefined) return;
+      await visit(target, {
+        backStack: backStack.slice(0, -1),
+        forwardStack: [...forwardStack, view.folder.path],
+      });
+    },
+    goForward: async () => {
+      const { view, backStack, forwardStack } = get();
+      const target = forwardStack.at(-1);
+      if (!view || target === undefined) return;
+      await visit(target, {
+        backStack: [...backStack, view.folder.path],
+        forwardStack: forwardStack.slice(0, -1),
+      });
+    },
+    goUp: async () => {
+      const current = get().view?.folder.path;
+      const parent = current === undefined ? undefined : pathSteps(current).at(-2);
+      if (parent) await get().openFolder(parent.path);
+    },
+  };
+});
