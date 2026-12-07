@@ -26,8 +26,42 @@ export interface StagedDocument {
   fileKey: string;
   path: string;
   size: number;
+  /** File modification time, compared with the disk on the next scan to skip unchanged files. */
+  modifiedMs?: number;
   contentHash: string;
   chunks: StagedChunk[];
+}
+
+/** A file in the published index, without its chunks. */
+export interface LiveFile {
+  fileKey: string;
+  path: string;
+  size: number;
+  modifiedMs: number;
+  contentHash: string;
+}
+
+/**
+ * A document whose text could not be indexed for a lasting reason, such as a
+ * PDF without a text layer. Kept so the next scan reports it without opening
+ * the file again while its size and modification time stay the same.
+ */
+export interface SkipRecord {
+  fileKey: string;
+  path: string;
+  size: number;
+  modifiedMs: number;
+  reason: string;
+}
+
+/** A path, file number, or file metadata change recorded for a job. */
+export interface StagedMove {
+  fileKey: string;
+  newPath: string;
+  /** Set when a move to another drive gave the file a new OS file number. */
+  newFileKey?: string;
+  size?: number;
+  modifiedMs?: number;
 }
 
 export interface FileHit {
@@ -49,6 +83,10 @@ interface Options {
 const TRIGRAM = 3;
 /** Reciprocal rank fusion constant. */
 const RRF_K = 60;
+
+const LIVE_COLUMNS =
+  'file_key AS fileKey, path, size, modified_ms AS modifiedMs, content_hash AS contentHash';
+const SKIP_COLUMNS = 'file_key AS fileKey, path, size, modified_ms AS modifiedMs, reason';
 
 export class IndexStore {
   private readonly db: Database.Database;
@@ -82,6 +120,7 @@ export class IndexStore {
         file_key TEXT NOT NULL UNIQUE,
         path TEXT NOT NULL UNIQUE,
         size INTEGER NOT NULL,
+        modified_ms REAL NOT NULL DEFAULT 0,
         content_hash TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS chunks (
@@ -103,6 +142,7 @@ export class IndexStore {
         file_key TEXT NOT NULL,
         path TEXT NOT NULL,
         size INTEGER NOT NULL,
+        modified_ms REAL NOT NULL,
         content_hash TEXT NOT NULL,
         PRIMARY KEY (job_id, file_key)
       );
@@ -117,10 +157,26 @@ export class IndexStore {
       CREATE TABLE IF NOT EXISTS staged_changes (
         job_id TEXT NOT NULL,
         file_key TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('move', 'remove')),
+        kind TEXT NOT NULL CHECK (kind IN ('move', 'remove', 'skip')),
         new_path TEXT,
-        PRIMARY KEY (job_id, file_key)
+        new_file_key TEXT,
+        size INTEGER,
+        modified_ms REAL,
+        reason TEXT,
+        PRIMARY KEY (job_id, file_key, kind)
       );
+
+      CREATE TABLE IF NOT EXISTS skipped_files (
+        file_key TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        modified_ms REAL NOT NULL,
+        reason TEXT NOT NULL
+      );
+
+      -- Items newly included by a job still waiting for the large folder
+      -- confirmation. They are taken out of the scope again if the app stops first.
+      CREATE TABLE IF NOT EXISTS pending_includes (path TEXT PRIMARY KEY);
 
       -- What the user put in or took out of the search scope. The entry with the
       -- longest matching path decides whether a file is in scope.
@@ -146,6 +202,41 @@ export class IndexStore {
     return row?.content_hash;
   }
 
+  liveFile(fileKey: string): LiveFile | undefined {
+    return this.db.prepare(`SELECT ${LIVE_COLUMNS} FROM files WHERE file_key = ?`).get(fileKey) as
+      LiveFile | undefined;
+  }
+
+  /** Published files under a folder or at a file path, or every published file when `path` is null. */
+  liveFilesUnder(path: string | null): LiveFile[] {
+    if (path === null)
+      return this.db.prepare(`SELECT ${LIVE_COLUMNS} FROM files`).all() as LiveFile[];
+    const target = this.trimSeparator(path);
+    const prefix = target + this.separator;
+    return this.db
+      .prepare(`SELECT ${LIVE_COLUMNS} FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?`)
+      .all(target, prefix, prefix) as LiveFile[];
+  }
+
+  skipRecord(fileKey: string): SkipRecord | undefined {
+    return this.db
+      .prepare(`SELECT ${SKIP_COLUMNS} FROM skipped_files WHERE file_key = ?`)
+      .get(fileKey) as SkipRecord | undefined;
+  }
+
+  /** Skip records under a folder or at a file path, or all of them when `path` is null. */
+  skipRecordsUnder(path: string | null): SkipRecord[] {
+    if (path === null)
+      return this.db.prepare(`SELECT ${SKIP_COLUMNS} FROM skipped_files`).all() as SkipRecord[];
+    const target = this.trimSeparator(path);
+    const prefix = target + this.separator;
+    return this.db
+      .prepare(
+        `SELECT ${SKIP_COLUMNS} FROM skipped_files WHERE path = ? OR substr(path, 1, length(?)) = ?`,
+      )
+      .all(target, prefix, prefix) as SkipRecord[];
+  }
+
   /** Saves one processed document for a job. Each call commits on its own. */
   stageDocument(jobId: string, doc: StagedDocument): void {
     for (const chunk of doc.chunks) this.checkDimensions(chunk.embedding);
@@ -154,8 +245,8 @@ export class IndexStore {
         .prepare('DELETE FROM staged_chunks WHERE job_id = ? AND file_key = ?')
         .run(jobId, doc.fileKey);
       this.db
-        .prepare('INSERT OR REPLACE INTO staged_documents VALUES (?, ?, ?, ?, ?)')
-        .run(jobId, doc.fileKey, doc.path, doc.size, doc.contentHash);
+        .prepare('INSERT OR REPLACE INTO staged_documents VALUES (?, ?, ?, ?, ?, ?)')
+        .run(jobId, doc.fileKey, doc.path, doc.size, doc.modifiedMs ?? 0, doc.contentHash);
       const insert = this.db.prepare('INSERT INTO staged_chunks VALUES (?, ?, ?, ?, ?)');
       doc.chunks.forEach((chunk, seq) => {
         insert.run(jobId, doc.fileKey, seq, chunk.text, vectorBlob(chunk.embedding));
@@ -163,45 +254,114 @@ export class IndexStore {
     })();
   }
 
-  /** Records that a file moved. On publish only its path changes. */
+  /**
+   * Records that a file moved. On publish only its path (and, after a move to
+   * another drive, its file number) changes. Chunks and vectors stay as they are.
+   */
   stageMove(jobId: string, fileKey: string, newPath: string): void {
+    this.stageUpdate(jobId, { fileKey, newPath });
+  }
+
+  /** Records a new path, file number, or size and modification time for a published file. */
+  stageUpdate(jobId: string, move: StagedMove): void {
     this.db
-      .prepare(`INSERT OR REPLACE INTO staged_changes VALUES (?, ?, 'move', ?)`)
-      .run(jobId, fileKey, newPath);
+      .prepare(`INSERT OR REPLACE INTO staged_changes VALUES (?, ?, 'move', ?, ?, ?, ?, NULL)`)
+      .run(
+        jobId,
+        move.fileKey,
+        move.newPath,
+        move.newFileKey ?? null,
+        move.size ?? null,
+        move.modifiedMs ?? null,
+      );
   }
 
   stageRemoval(jobId: string, fileKey: string): void {
     this.db
-      .prepare(`INSERT OR REPLACE INTO staged_changes VALUES (?, ?, 'remove', NULL)`)
+      .prepare(
+        `INSERT OR REPLACE INTO staged_changes VALUES (?, ?, 'remove', NULL, NULL, NULL, NULL, NULL)`,
+      )
       .run(jobId, fileKey);
+  }
+
+  /** Records a lasting reason a document was not indexed, published with the job. */
+  stageSkip(jobId: string, record: SkipRecord): void {
+    this.db
+      .prepare(`INSERT OR REPLACE INTO staged_changes VALUES (?, ?, 'skip', ?, NULL, ?, ?, ?)`)
+      .run(jobId, record.fileKey, record.path, record.size, record.modifiedMs, record.reason);
   }
 
   /** Makes a job's staged rows searchable in one transaction and returns the new index version. */
   publish(jobId: string): number {
     return this.db.transaction(() => {
       const changes = this.db
-        .prepare('SELECT file_key, kind, new_path FROM staged_changes WHERE job_id = ?')
-        .all(jobId) as { file_key: string; kind: 'move' | 'remove'; new_path: string | null }[];
-      for (const change of changes) {
-        if (change.kind === 'remove') this.deleteFile(change.file_key);
-        else if (change.new_path !== null)
-          this.db
-            .prepare('UPDATE files SET path = ? WHERE file_key = ?')
-            .run(change.new_path, change.file_key);
-      }
-
-      const docs = this.db
-        .prepare('SELECT file_key, path, size, content_hash FROM staged_documents WHERE job_id = ?')
-        .all(jobId) as { file_key: string; path: string; size: number; content_hash: string }[];
-      for (const doc of docs) {
-        this.deleteChunks(doc.file_key);
+        .prepare(
+          `SELECT file_key, kind, new_path, new_file_key, size, modified_ms, reason
+           FROM staged_changes WHERE job_id = ? ORDER BY kind DESC`,
+        )
+        .all(jobId) as {
+        file_key: string;
+        kind: 'move' | 'remove' | 'skip';
+        new_path: string | null;
+        new_file_key: string | null;
+        size: number | null;
+        modified_ms: number | null;
+        reason: string | null;
+      }[];
+      // Removals first, so a moved or new file can take a removed file's path.
+      for (const change of changes)
+        if (change.kind === 'remove') {
+          this.deleteFile(change.file_key);
+          this.db.prepare('DELETE FROM skipped_files WHERE file_key = ?').run(change.file_key);
+        }
+      // Park moved files on a unique placeholder path first, so two files can swap paths.
+      const moves = changes.filter((c) => c.kind === 'move' && c.new_path !== null);
+      for (const move of moves)
+        this.db
+          .prepare('UPDATE files SET path = ? WHERE file_key = ?')
+          .run(`\u0000moving\u0000${move.file_key}`, move.file_key);
+      for (const move of moves) {
+        const newKey = move.new_file_key ?? move.file_key;
         this.db
           .prepare(
-            `INSERT INTO files (file_key, path, size, content_hash) VALUES (?, ?, ?, ?)
-             ON CONFLICT(file_key) DO UPDATE SET path = excluded.path, size = excluded.size,
-               content_hash = excluded.content_hash`,
+            `UPDATE files SET path = ?, file_key = ?, size = coalesce(?, size),
+               modified_ms = coalesce(?, modified_ms) WHERE file_key = ?`,
           )
-          .run(doc.file_key, doc.path, doc.size, doc.content_hash);
+          .run(move.new_path, newKey, move.size, move.modified_ms, move.file_key);
+        this.db.prepare('DELETE FROM skipped_files WHERE file_key = ?').run(newKey);
+      }
+      for (const skip of changes.filter((c) => c.kind === 'skip'))
+        this.db
+          .prepare('INSERT OR REPLACE INTO skipped_files VALUES (?, ?, ?, ?, ?)')
+          .run(skip.file_key, skip.new_path, skip.size, skip.modified_ms, skip.reason);
+
+      const docs = this.db
+        .prepare(
+          'SELECT file_key, path, size, modified_ms, content_hash FROM staged_documents WHERE job_id = ?',
+        )
+        .all(jobId) as {
+        file_key: string;
+        path: string;
+        size: number;
+        modified_ms: number;
+        content_hash: string;
+      }[];
+      for (const doc of docs) {
+        this.deleteChunks(doc.file_key);
+        // Another file that used to be at this path (for example a file replaced
+        // by an editor's save) is gone now.
+        const previous = this.db
+          .prepare('SELECT file_key FROM files WHERE path = ? AND file_key != ?')
+          .get(doc.path, doc.file_key) as { file_key: string } | undefined;
+        if (previous) this.deleteFile(previous.file_key);
+        this.db
+          .prepare(
+            `INSERT INTO files (file_key, path, size, modified_ms, content_hash) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(file_key) DO UPDATE SET path = excluded.path, size = excluded.size,
+               modified_ms = excluded.modified_ms, content_hash = excluded.content_hash`,
+          )
+          .run(doc.file_key, doc.path, doc.size, doc.modified_ms, doc.content_hash);
+        this.db.prepare('DELETE FROM skipped_files WHERE file_key = ?').run(doc.file_key);
         const { id: fileId } = this.db
           .prepare('SELECT id FROM files WHERE file_key = ?')
           .get(doc.file_key) as { id: number };
@@ -234,6 +394,32 @@ export class IndexStore {
     this.db.transaction(() => {
       this.discardRows(jobId);
     })();
+  }
+
+  /** Drops staged rows of every job, used when the worker starts and no job is running. */
+  discardAllStaged(): void {
+    this.db.transaction(() => {
+      for (const table of ['staged_documents', 'staged_chunks', 'staged_changes'])
+        this.db.prepare(`DELETE FROM ${table}`).run();
+    })();
+  }
+
+  addPendingInclude(path: string): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO pending_includes VALUES (?)')
+      .run(this.trimSeparator(path));
+  }
+
+  removePendingInclude(path: string): void {
+    this.db.prepare('DELETE FROM pending_includes WHERE path = ?').run(this.trimSeparator(path));
+  }
+
+  pendingIncludes(): string[] {
+    return (
+      this.db.prepare('SELECT path FROM pending_includes ORDER BY path').all() as {
+        path: string;
+      }[]
+    ).map((row) => row.path);
   }
 
   scopeEntries(): { path: string; kind: 'include' | 'exclude' }[] {
@@ -273,6 +459,9 @@ export class IndexStore {
 
       const files = this.filesUnder(target).filter((file) => !this.inScope(file.path));
       for (const file of files) this.deleteFile(file.file_key);
+      for (const record of this.skipRecordsUnder(target))
+        if (!this.inScope(record.path))
+          this.db.prepare('DELETE FROM skipped_files WHERE file_key = ?').run(record.fileKey);
       return files.length;
     })();
   }

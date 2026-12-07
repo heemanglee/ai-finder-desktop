@@ -57,6 +57,7 @@
   "main": "out/main/index.js",
   "dependencies": {
     "better-sqlite3": "^13.2.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sqlite-vec": "^0.1.9",

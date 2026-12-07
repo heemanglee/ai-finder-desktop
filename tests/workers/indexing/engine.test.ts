@@ -1,0 +1,514 @@
+import { copyFileSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { IndexEvent } from '../../../src/shared/search-scope';
+import { CONFIRMATION_THRESHOLD, EngineError } from '../../../src/workers/indexing/engine';
+import { nodeFileSystem, type FileSystem } from '../../../src/workers/indexing/file-system';
+import { Harness } from './engine-helpers';
+
+const scannedPdf = readFileSync(join(import.meta.dirname, '../../fixtures/pdf/image-only.pdf'));
+
+let harness: Harness;
+
+afterEach(() => {
+  harness.close();
+});
+
+const types = (events: IndexEvent[]) => events.map((e) => e.type);
+
+async function includeAndWait(path: string) {
+  const job = await harness.engine.include(path);
+  return { job, end: await harness.settled(job.id) };
+}
+
+async function refreshAndWait() {
+  const job = harness.engine.refresh();
+  return { job, end: await harness.settled(job.id) };
+}
+
+function scanFinished(jobId: string) {
+  return harness
+    .eventsOf(jobId)
+    .find((e): e is Extract<IndexEvent, { type: 'scan-finished' }> => e.type === 'scan-finished');
+}
+
+describe('the prototype scenario: include, progress, done, request again, cancel', () => {
+  it('includes a folder, reports each document, and publishes one version at the end', async () => {
+    harness = new Harness();
+    harness.write(
+      '여행/제주 예약 확인서.md',
+      '# 예약 확인\n\n체크인은 오후 3시, 체크아웃은 오전 11시입니다.',
+    );
+    harness.write('여행/준비물.txt', '여권, 충전기, 우산');
+    harness.write('업무/2025/회의록.md', '분기 예산 회의록: 마케팅 비용 확정');
+    harness.write('업무/스캔.pdf', scannedPdf);
+    harness.write('사진.png', 'not text');
+    harness.write('.git/HEAD.md', '숨김 폴더는 건너뛴다');
+
+    const versions: number[] = [];
+    harness.on((event) => {
+      if (event.type === 'document-finished') versions.push(harness.store.indexVersion());
+    });
+    const { job, end } = await includeAndWait(harness.root);
+
+    expect(['waiting', 'scanning']).toContain(job.status);
+    expect(end).toMatchObject({ type: 'published', indexVersion: 1 });
+    expect(types(harness.eventsOf(job.id))).toEqual([
+      'job-queued',
+      'scan-started',
+      'scan-finished',
+      // Documents in path order: 업무/2025/회의록.md, 업무/스캔.pdf, then the two under 여행.
+      'document-started',
+      'document-finished',
+      'document-started',
+      'document-skipped',
+      'document-started',
+      'document-finished',
+      'document-started',
+      'document-finished',
+      'published',
+    ]);
+    expect(scanFinished(job.id)).toMatchObject({ total: 4, removed: 0, other: 1, skipped: [] });
+    const skipped = harness.eventsOf(job.id).find((e) => e.type === 'document-skipped');
+    expect(skipped).toMatchObject({ path: harness.path('업무/스캔.pdf'), reason: 'no-text-layer' });
+
+    // Nothing was searchable while the job ran; everything appeared at once.
+    expect(versions).toEqual([0, 0, 0]);
+    expect(harness.found('체크인')).toEqual([harness.path('여행/제주 예약 확인서.md')]);
+    expect(harness.found('건너뛴다')).toEqual([]);
+    expect(harness.engine.jobs()[0]).toMatchObject({
+      id: job.id,
+      status: 'done',
+      total: 4,
+      done: 4,
+      currentPath: null,
+      other: 1,
+      skipped: [{ path: harness.path('업무/스캔.pdf'), reason: 'no-text-layer' }],
+    });
+  });
+
+  it('finds no changed documents when the same folder is requested again', async () => {
+    harness = new Harness();
+    harness.write('a.md', '첫 번째 문서');
+    harness.write('b.txt', '두 번째 문서');
+    harness.write('scan.pdf', scannedPdf);
+    await includeAndWait(harness.root);
+    const embedded = harness.embedder.texts.length;
+
+    const { job, end } = await includeAndWait(harness.root);
+
+    expect(types(harness.eventsOf(job.id))).toEqual([
+      'job-queued',
+      'scan-started',
+      'scan-finished',
+      'published',
+    ]);
+    // The scanned PDF is reported again without opening it.
+    expect(scanFinished(job.id)).toMatchObject({
+      total: 0,
+      removed: 0,
+      skipped: [{ path: harness.path('scan.pdf'), reason: 'no-text-layer' }],
+    });
+    expect(harness.embedder.texts.length).toBe(embedded);
+    expect(end).toMatchObject({ type: 'published', indexVersion: 1 });
+  });
+
+  it('keeps the previous version when a job is cancelled midway', async () => {
+    harness = new Harness();
+    harness.write('a.md', '예전 내용 하나');
+    harness.write('b.md', '예전 내용 둘');
+    await includeAndWait(harness.root);
+
+    harness.write('a.md', '새로운 내용 하나');
+    harness.write('b.md', '새로운 내용 둘');
+    harness.write('c.md', '새로 추가한 문서');
+    harness.on((event) => {
+      if (event.type === 'document-finished') harness.engine.cancel(event.jobId);
+    });
+    const { job, end } = await refreshAndWait();
+
+    expect(end.type).toBe('cancelled');
+    expect(harness.engine.jobs()[0]).toMatchObject({ id: job.id, status: 'cancelled', done: 1 });
+    expect(harness.store.indexVersion()).toBe(1);
+    expect(harness.found('예전 내용')).toEqual([harness.path('a.md'), harness.path('b.md')]);
+    expect(harness.found('새로운')).toEqual([]);
+    expect(harness.found('추가한')).toEqual([]);
+    expect(harness.store.counts().staged).toBe(0);
+  });
+});
+
+describe('refreshing after changes', () => {
+  it('processes only added and changed documents and removes deleted ones', async () => {
+    harness = new Harness();
+    harness.write('keep.md', '그대로 둔 문서');
+    harness.write('edit.md', '고치기 전 문장');
+    harness.write('delete.md', '지울 문서');
+    await includeAndWait(harness.root);
+    harness.embedder.texts = [];
+
+    harness.write('edit.md', '고친 뒤의 문장');
+    harness.write('new.md', '새로 만든 문서');
+    unlinkSync(harness.path('delete.md'));
+    const { job } = await refreshAndWait();
+
+    expect(scanFinished(job.id)).toMatchObject({ total: 2, removed: 1 });
+    expect(harness.embedder.texts).toEqual(['고친 뒤의 문장', '새로 만든 문서']);
+    expect(harness.found('문장')).toEqual([harness.path('edit.md')]);
+    expect(harness.found('고치기')).toEqual([]);
+    expect(harness.found('문서')).toEqual([harness.path('keep.md'), harness.path('new.md')]);
+  });
+
+  it('does not process a file saved again with the same text', async () => {
+    harness = new Harness();
+    harness.write('a.md', '같은 내용');
+    await includeAndWait(harness.root);
+    harness.embedder.texts = [];
+
+    // A new modification time with the same bytes.
+    const later = new Date(Date.now() + 5000);
+    const { utimesSync } = await import('node:fs');
+    utimesSync(harness.path('a.md'), later, later);
+    const first = await refreshAndWait();
+    const second = await refreshAndWait();
+
+    expect(scanFinished(first.job.id)).toMatchObject({ total: 0 });
+    expect(scanFinished(second.job.id)).toMatchObject({ total: 0 });
+    expect(harness.embedder.texts).toEqual([]);
+  });
+
+  it('skips paths excluded inside an included folder', async () => {
+    harness = new Harness();
+    harness.write('a.md', '포함된 메모');
+    harness.write('private/b.md', '제외한 메모');
+    harness.store.includeScope(harness.root);
+    harness.store.excludeScope(harness.path('private'));
+    await refreshAndWait();
+
+    expect(harness.found('메모')).toEqual([harness.path('a.md')]);
+  });
+});
+
+describe('the large folder confirmation', () => {
+  function writeDocuments(folder: string, count: number) {
+    for (let i = 0; i < count; i++)
+      harness.write(`${folder}/doc-${String(i)}.txt`, `문서 ${String(i)}`);
+  }
+
+  it(`waits for confirmation when a new item has more than ${String(CONFIRMATION_THRESHOLD)} documents, then processes it`, async () => {
+    harness = new Harness();
+    writeDocuments('big', CONFIRMATION_THRESHOLD + 1);
+    const big = harness.path('big');
+
+    const job = await harness.engine.include(big);
+    const asked = await harness.next('confirmation-required', job.id);
+    expect(asked).toEqual({
+      type: 'confirmation-required',
+      jobId: job.id,
+      total: CONFIRMATION_THRESHOLD + 1,
+    });
+    expect(harness.engine.jobs()[0]?.status).toBe('awaiting-confirmation');
+    expect(harness.eventsOf(job.id).some((e) => e.type === 'document-started')).toBe(false);
+
+    const confirmed = harness.engine.confirm(job.id);
+    expect(confirmed.status).toBe('running');
+    expect(await harness.settled(job.id)).toMatchObject({ type: 'published' });
+    expect(harness.store.counts().files).toBe(CONFIRMATION_THRESHOLD + 1);
+    expect(harness.store.scopeEntries()).toEqual([{ path: big, kind: 'include' }]);
+  }, 60_000);
+
+  it('cancelling the confirmation cancels the job and takes the item out of the search scope', async () => {
+    harness = new Harness();
+    writeDocuments('big', CONFIRMATION_THRESHOLD + 1);
+    harness.write('small/a.md', '작은 폴더 문서');
+    harness.store.includeScope(harness.path('small'));
+
+    const job = await harness.engine.include(harness.path('big'));
+    await harness.next('confirmation-required', job.id);
+    // A later request waits behind the job awaiting confirmation.
+    const later = harness.engine.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(harness.engine.jobs().find((j) => j.id === later.id)?.status).toBe('waiting');
+
+    harness.engine.cancel(job.id);
+    expect(await harness.settled(job.id)).toMatchObject({ type: 'cancelled' });
+    expect(harness.store.scopeEntries()).toEqual([
+      { path: harness.path('small'), kind: 'include' },
+    ]);
+    expect(() => harness.engine.confirm(job.id)).toThrow(EngineError);
+
+    await harness.settled(later.id);
+    expect(harness.found('문서')).toEqual([harness.path('small/a.md')]);
+    expect(harness.store.counts().files).toBe(1);
+  });
+
+  it(`does not ask for ${String(CONFIRMATION_THRESHOLD)} documents or fewer`, async () => {
+    harness = new Harness();
+    writeDocuments('edge', CONFIRMATION_THRESHOLD);
+    const { job, end } = await includeAndWait(harness.path('edge'));
+    expect(end.type).toBe('published');
+    expect(types(harness.eventsOf(job.id))).not.toContain('confirmation-required');
+  }, 60_000);
+
+  it('does not ask when refreshing items already in the search scope', async () => {
+    harness = new Harness({ confirmationThreshold: 2 });
+    writeDocuments('docs', 3);
+    const first = await harness.engine.include(harness.path('docs'));
+    await harness.next('confirmation-required', first.id);
+    harness.engine.confirm(first.id);
+    await harness.settled(first.id);
+
+    writeDocuments('docs/more', 3);
+    const again = await includeAndWait(harness.path('docs'));
+    const refreshed = await refreshAndWait();
+    for (const { job } of [again, refreshed])
+      expect(types(harness.eventsOf(job.id))).not.toContain('confirmation-required');
+    expect(harness.store.counts().files).toBe(6);
+  });
+
+  it('reports a missing job and a job that is not awaiting confirmation', async () => {
+    harness = new Harness();
+    harness.write('a.md', '문서');
+    const { job } = await includeAndWait(harness.root);
+    expect(() => harness.engine.confirm('no-such-job')).toThrow(
+      expect.objectContaining({ code: 'not-found' }),
+    );
+    expect(() => harness.engine.confirm(job.id)).toThrow(
+      expect.objectContaining({ code: 'cancelled' }),
+    );
+  });
+
+  it('leaves the item out of the search scope when the app stops during confirmation', async () => {
+    harness = new Harness({ confirmationThreshold: 1 });
+    writeDocuments('docs', 2);
+    const job = await harness.engine.include(harness.path('docs'));
+    await harness.next('confirmation-required', job.id);
+
+    harness.restart();
+
+    expect(harness.store.scopeEntries()).toEqual([]);
+    expect(harness.store.pendingIncludes()).toEqual([]);
+  });
+});
+
+describe('documents that cannot be read right now', () => {
+  /** A file system whose reads of the given paths fail like a file locked by another program. */
+  function lockedFileSystem(locked: Set<string>): FileSystem {
+    return {
+      ...nodeFileSystem,
+      readFile: (path) =>
+        locked.has(path)
+          ? Promise.reject(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }))
+          : nodeFileSystem.readFile(path),
+    };
+  }
+
+  it('keeps the published text of a locked document after a refresh', async () => {
+    const locked = new Set<string>();
+    harness = new Harness({ fs: lockedFileSystem(locked) });
+    const report = harness.write('report.md', '잠기기 전 보고서');
+    harness.write('other.md', '다른 메모');
+    await includeAndWait(harness.root);
+
+    harness.write('report.md', '잠긴 뒤 고친 보고서 내용');
+    locked.add(report);
+    const { job, end } = await refreshAndWait();
+
+    expect(end.type).toBe('published');
+    expect(scanFinished(job.id)?.skipped).toEqual([
+      expect.objectContaining({ path: report, reason: 'temporarily-unavailable' }),
+    ]);
+    expect(harness.found('보고서')).toEqual([report]);
+    expect(harness.found('잠기기')).toEqual([report]);
+
+    // The next refresh retries it.
+    locked.clear();
+    await refreshAndWait();
+    expect(harness.found('잠긴 뒤')).toEqual([report]);
+  });
+
+  it('keeps the index of a folder whose drive is disconnected', async () => {
+    harness = new Harness();
+    harness.write('drive/a.md', '외장 드라이브 문서 하나');
+    harness.write('drive/sub/b.md', '외장 드라이브 문서 둘');
+    const drive = harness.path('drive');
+    await includeAndWait(drive);
+
+    // The drive disappears, as when it is unplugged.
+    renameSync(drive, harness.path('unplugged'));
+    const { job } = await refreshAndWait();
+
+    expect(scanFinished(job.id)).toMatchObject({ removed: 0 });
+    expect(
+      scanFinished(job.id)
+        ?.skipped.map((s) => [s.path, s.reason])
+        .sort(),
+    ).toEqual([
+      [join(drive, 'a.md'), 'temporarily-unavailable'],
+      [join(drive, 'sub', 'b.md'), 'temporarily-unavailable'],
+    ]);
+    expect(harness.found('드라이브')).toEqual([join(drive, 'a.md'), join(drive, 'sub', 'b.md')]);
+
+    renameSync(harness.path('unplugged'), drive);
+    const back = await refreshAndWait();
+    expect(scanFinished(back.job.id)).toMatchObject({ total: 0, removed: 0, skipped: [] });
+  });
+
+  it('keeps a document whose folder cannot be listed for now', async () => {
+    const failing = new Set<string>();
+    const fs: FileSystem = {
+      ...nodeFileSystem,
+      readdir: (path) =>
+        failing.has(path)
+          ? Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' }))
+          : nodeFileSystem.readdir(path),
+    };
+    harness = new Harness({ fs });
+    harness.write('a/doc.md', '폴더 안 문서');
+    await includeAndWait(harness.root);
+
+    failing.add(harness.path('a'));
+    await refreshAndWait();
+    expect(harness.found('문서')).toEqual([harness.path('a/doc.md')]);
+  });
+});
+
+describe('moving and renaming files', () => {
+  it('changes the path only, without embedding, and the file is found once at the new path', async () => {
+    harness = new Harness();
+    harness.write('old name.md', '제주 숙소 체크인은 오후 3시');
+    harness.write('other.md', '다른 문서');
+    await includeAndWait(harness.root);
+    const before = { counts: harness.store.counts(), maxChunkId: harness.store.maxChunkId() };
+    harness.embedder.texts = [];
+
+    harness.mkdir('여행');
+    renameSync(harness.path('old name.md'), harness.path('여행', 'new name.md'));
+    const { job } = await refreshAndWait();
+
+    expect(harness.embedder.texts).toEqual([]);
+    expect(scanFinished(job.id)).toMatchObject({ total: 0, removed: 0 });
+    expect(harness.events).toContainEqual(
+      expect.objectContaining({
+        type: 'document-moved',
+        fromPath: harness.path('old name.md'),
+        toPath: harness.path('여행', 'new name.md'),
+      }),
+    );
+    expect(harness.store.counts()).toEqual(before.counts);
+    expect(harness.store.maxChunkId()).toBe(before.maxChunkId);
+    expect(harness.store.keywordSearch(['체크인']).map((h) => h.path)).toEqual([
+      harness.path('여행', 'new name.md'),
+    ]);
+  });
+
+  it('fixes the path, then processes only the new text when a moved file also changed', async () => {
+    harness = new Harness();
+    harness.write('plan.md', '여름 휴가 계획');
+    await includeAndWait(harness.root);
+    harness.embedder.texts = [];
+
+    harness.mkdir('archive');
+    renameSync(harness.path('plan.md'), harness.path('archive', 'plan.md'));
+    harness.write('archive/plan.md', '겨울 휴가 계획');
+    await refreshAndWait();
+
+    expect(harness.embedder.texts).toEqual(['겨울 휴가 계획']);
+    expect(harness.store.keywordSearch(['휴가']).map((h) => h.path)).toEqual([
+      harness.path('archive', 'plan.md'),
+    ]);
+    expect(harness.store.counts().files).toBe(1);
+  });
+
+  it('matches a file moved to another drive by size and content', async () => {
+    harness = new Harness();
+    harness.write('a/contract.md', '임대차 계약서 본문');
+    await includeAndWait(harness.root);
+    harness.embedder.texts = [];
+
+    // Copying and deleting gives the file a new file number, like a move across drives.
+    harness.mkdir('b');
+    copyFileSync(harness.path('a/contract.md'), harness.path('b/contract.md'));
+    rmSync(harness.path('a'), { recursive: true });
+    const { job } = await refreshAndWait();
+
+    expect(harness.embedder.texts).toEqual([]);
+    expect(scanFinished(job.id)).toMatchObject({ total: 0, removed: 0 });
+    expect(harness.store.keywordSearch(['계약서']).map((h) => h.path)).toEqual([
+      harness.path('b/contract.md'),
+    ]);
+    expect(harness.store.counts().files).toBe(1);
+  });
+});
+
+describe('the job queue', () => {
+  it('runs jobs in request order and merges overlapping refresh requests', async () => {
+    harness = new Harness();
+    harness.write('a/one.md', '하나');
+    harness.write('b/two.md', '둘');
+    harness.store.includeScope(harness.path('a'));
+    harness.store.includeScope(harness.path('b'));
+
+    const first = harness.engine.refresh();
+    const second = await harness.engine.include(harness.path('a'));
+    const third = harness.engine.refresh();
+    const fourth = await harness.engine.include(harness.path('b'));
+
+    // The first job is already running; the later requests merge into one waiting job.
+    expect(second.id).not.toBe(first.id);
+    expect(third.id).toBe(second.id);
+    expect(fourth.id).toBe(second.id);
+    expect(harness.engine.jobs().find((j) => j.id === second.id)?.rootPath).toBeNull();
+
+    await harness.settled(second.id);
+    const order = harness.events
+      .filter((e) => e.type === 'scan-started')
+      .map((e) => ('jobId' in e ? e.jobId : ''));
+    expect(order).toEqual([first.id, second.id]);
+  });
+
+  it('cancels a waiting job and takes the item it newly included out of the scope', async () => {
+    harness = new Harness();
+    harness.write('a/one.md', '하나');
+    harness.write('b/two.md', '둘');
+    harness.store.includeScope(harness.path('a'));
+    const running = harness.engine.refresh();
+    const waiting = await harness.engine.include(harness.path('b'));
+
+    harness.engine.cancel(waiting.id);
+
+    expect(harness.engine.jobs().find((j) => j.id === waiting.id)?.status).toBe('cancelled');
+    expect(harness.store.scopeEntries()).toEqual([{ path: harness.path('a'), kind: 'include' }]);
+    await harness.settled(running.id);
+    expect(harness.found('둘')).toEqual([]);
+  });
+
+  it('rejects items in the trash, unsupported files, and missing paths', async () => {
+    harness = new Harness();
+    harness.write('표.xlsx', 'x');
+    harness.write('.Trash/메모.md', '휴지통');
+    await expect(harness.engine.include(harness.path('표.xlsx'))).rejects.toMatchObject({
+      code: 'invalid-input',
+    });
+    await expect(harness.engine.include(harness.path('.Trash/메모.md'))).rejects.toMatchObject({
+      code: 'invalid-input',
+    });
+    await expect(harness.engine.include(harness.path('없음'))).rejects.toMatchObject({
+      code: 'not-found',
+    });
+    expect(harness.store.scopeEntries()).toEqual([]);
+  });
+
+  it('fails the job and keeps the previous version when embedding fails', async () => {
+    harness = new Harness();
+    harness.write('a.md', '첫 문서');
+    await includeAndWait(harness.root);
+    harness.write('a.md', '바뀐 문서');
+    harness.embedder.embed = () => Promise.reject(new Error('model-not-installed'));
+
+    const { end } = await refreshAndWait();
+
+    expect(end).toMatchObject({ type: 'failed', message: 'model-not-installed' });
+    expect(harness.found('첫 문서')).toEqual([harness.path('a.md')]);
+    expect(harness.store.counts().staged).toBe(0);
+  });
+});
