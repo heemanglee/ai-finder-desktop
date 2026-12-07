@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import { createMockApi } from '../../../src/preload/mock';
+import type { IndexEvent } from '../../../src/shared/search-scope';
+import { value } from './helpers';
+
+const PROJECT = '/홈/ai-finder';
+
+describe('mock preload files', () => {
+  it('lists the sidebar places of the prototype', async () => {
+    const api = createMockApi();
+
+    expect(value(await api.files.sidebarPlaces())).toEqual([
+      { section: 'favorites', name: 'ai-finder', path: '/홈/ai-finder' },
+      { section: 'favorites', name: 'docs', path: '/홈/ai-finder/docs' },
+      { section: 'favorites', name: 'desktop', path: '/홈/ai-finder/desktop' },
+      { section: 'locations', name: '홈', path: '/홈' },
+      { section: 'locations', name: '휴지통', path: '/휴지통' },
+    ]);
+  });
+
+  it('lists the folders and files of the prototype first screen with their sizes and dates', async () => {
+    const api = createMockApi();
+
+    const listing = value(await api.files.listFolder(PROJECT));
+
+    expect(listing.folder).toMatchObject({ name: 'ai-finder', kind: 'folder', path: PROJECT });
+    expect(
+      listing.entries.map(({ name, kind, size, modifiedAt }) => ({ name, kind, size, modifiedAt })),
+    ).toEqual([
+      { name: 'README.md', kind: 'file', size: 2048, modifiedAt: '2026-12-06T03:00:00.000Z' },
+      { name: 'AGENTS.md', kind: 'file', size: 1024, modifiedAt: '2026-12-06T03:00:00.000Z' },
+      { name: 'CLAUDE.md', kind: 'file', size: 1024, modifiedAt: '2026-12-06T03:00:00.000Z' },
+      { name: 'desktop', kind: 'folder', size: 0, modifiedAt: '2026-12-01T03:00:00.000Z' },
+      { name: 'docs', kind: 'folder', size: 0, modifiedAt: '2026-12-01T03:00:00.000Z' },
+    ]);
+    expect(new Set(listing.entries.map((entry) => entry.id)).size).toBe(5);
+  });
+
+  it('lists the travel folder that is not in the search scope yet', async () => {
+    const api = createMockApi();
+
+    const listing = value(await api.files.listFolder('/홈/여행'));
+
+    expect(listing.entries.map((entry) => entry.name)).toEqual([
+      '제주 숙소 예약 확인서.pdf',
+      '항공권 영수증.pdf',
+      '여행 준비물.txt',
+      '숙소 주변 맛집.md',
+      '사진',
+    ]);
+  });
+
+  it('reports a missing folder as not-found with its path', async () => {
+    const api = createMockApi();
+
+    expect(await api.files.listFolder('/홈/없음')).toEqual({
+      ok: false,
+      error: { code: 'not-found', message: 'No folder at /홈/없음.', path: '/홈/없음' },
+    });
+  });
+
+  it('saves text read with the current modification time, and rejects a stale save as modified-on-disk', async () => {
+    const api = createMockApi();
+    const read = value(await api.files.readText(`${PROJECT}/CLAUDE.md`));
+    expect(read.text).toBe('@AGENTS.md');
+
+    const saved = value(await api.files.writeText({ ...read, text: '바뀐 내용' }));
+    const stale = await api.files.writeText({ ...read, text: '다른 창에서 쓴 내용' });
+
+    expect(saved.size).toBe(new TextEncoder().encode('바뀐 내용').byteLength);
+    expect(saved.modifiedAt).not.toBe(read.modifiedAt);
+    expect(stale).toMatchObject({ ok: false, error: { code: 'modified-on-disk' } });
+    expect(value(await api.files.readText(`${PROJECT}/CLAUDE.md`)).text).toBe('바뀐 내용');
+  });
+
+  it('renames in place, keeps the FileId, and reports indexed documents as moved', async () => {
+    const api = createMockApi();
+    const events: IndexEvent[] = [];
+    api.searchScope.onEvent((event) => events.push(event));
+    const before = value(await api.files.listFolder(PROJECT)).entries.find(
+      (entry) => entry.name === 'AGENTS.md',
+    );
+
+    const renamed = value(await api.files.rename(`${PROJECT}/AGENTS.md`, 'GUIDE.md'));
+
+    expect(renamed).toMatchObject({ id: before?.id, path: `${PROJECT}/GUIDE.md` });
+    expect(events).toEqual([
+      {
+        type: 'document-moved',
+        fileId: before?.id,
+        fromPath: `${PROJECT}/AGENTS.md`,
+        toPath: `${PROJECT}/GUIDE.md`,
+      },
+    ]);
+  });
+
+  it('rejects names that clash or are not valid', async () => {
+    const api = createMockApi();
+
+    expect(await api.files.rename(`${PROJECT}/AGENTS.md`, 'CLAUDE.md')).toMatchObject({
+      ok: false,
+      error: { code: 'already-exists' },
+    });
+    expect(await api.files.rename(`${PROJECT}/AGENTS.md`, 'a/b')).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-name' },
+    });
+    expect(await api.files.createFolder(PROJECT, '  ')).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-name' },
+    });
+    expect(await api.files.createFolder(PROJECT, 'docs')).toMatchObject({
+      ok: false,
+      error: { code: 'already-exists' },
+    });
+  });
+
+  it('copies with the prototype naming and moves a folder with everything in it', async () => {
+    const api = createMockApi();
+
+    const [copy] = value(
+      await api.files.copy({ sources: [`${PROJECT}/README.md`], destinationFolder: PROJECT }),
+    );
+    const moved = value(
+      await api.files.move({ sources: [`${PROJECT}/desktop`], destinationFolder: '/홈' }),
+    );
+
+    expect(copy?.name).toBe('README 복사본 1.md');
+    expect(moved.map((entry) => entry.path)).toEqual(['/홈/desktop']);
+    expect(value(await api.files.readText('/홈/desktop/README.md')).text).toContain('Electron');
+    expect(
+      await api.files.move({ sources: [PROJECT], destinationFolder: `${PROJECT}/docs` }),
+    ).toMatchObject({ ok: false, error: { code: 'invalid-input' } });
+  });
+
+  it('moves trashed items to the trash location', async () => {
+    const api = createMockApi();
+
+    value(await api.files.trash([`${PROJECT}/CLAUDE.md`]));
+
+    expect(value(await api.files.listFolder('/휴지통')).entries.map((e) => e.name)).toEqual([
+      'CLAUDE.md',
+    ]);
+  });
+});

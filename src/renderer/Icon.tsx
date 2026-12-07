@@ -116,9 +116,9 @@ export function IconSprite() {
   );
 }
 
-export function Icon({ name }: { name: IconName }) {
+export function Icon({ name, className = 'icon' }: { name: IconName; className?: string }) {
   return (
-    <svg className="icon" aria-hidden="true">
+    <svg className={className} aria-hidden="true">
       <use href={`#i-${name}`} />
     </svg>
   );

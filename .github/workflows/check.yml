@@ -35,6 +35,8 @@ jobs:
         run: npm run unused
       - name: Unit tests
         run: npm test
+      - name: No mock in the default build
+        run: npm run build:check
       - name: Install Chromium for interface tests
         run: npx playwright install --with-deps chromium
       - name: Interface tests
