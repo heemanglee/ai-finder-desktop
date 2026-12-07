@@ -47,6 +47,7 @@ export function createApi(ipc: IpcRendererLike): AiFinderApi {
       exclude: call(IPC.searchScope.exclude),
       refresh: call(IPC.searchScope.refresh),
       cancelJob: call(IPC.searchScope.cancelJob),
+      confirmJob: call(IPC.searchScope.confirmJob),
       jobs: call(IPC.searchScope.jobs),
       itemStates: call(IPC.searchScope.itemStates),
       onEvent: (listener) => subscribe(IPC.searchScope.event, listener),

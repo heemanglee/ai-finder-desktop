@@ -9,6 +9,11 @@ export type ApiErrorCode =
   | 'not-found'
   /** A copy, move, rename, or new folder would overwrite an existing item. */
   | 'already-exists'
+  /**
+   * The file changed on disk after the editor opened it: the `modifiedAt` sent
+   * to `files.writeText` differs from the file's modification time on disk.
+   */
+  | 'modified-on-disk'
   /** The name is empty or contains characters the OS does not allow. */
   | 'invalid-name'
   /** The path is briefly unreachable, for example a disconnected drive. Existing search results are kept. */

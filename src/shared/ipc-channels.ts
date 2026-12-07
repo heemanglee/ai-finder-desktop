@@ -20,6 +20,7 @@ export const IPC = {
     exclude: 'searchScope:exclude',
     refresh: 'searchScope:refresh',
     cancelJob: 'searchScope:cancelJob',
+    confirmJob: 'searchScope:confirmJob',
     jobs: 'searchScope:jobs',
     itemStates: 'searchScope:itemStates',
     event: 'searchScope:event',
