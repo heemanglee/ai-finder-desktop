@@ -296,17 +296,20 @@ describe('the large folder confirmation', () => {
   });
 });
 
-describe('a new include that does not pass the confirmation step keeps exclusions inside it', () => {
+describe('including a parent folder keeps the exclusions under it', () => {
   /**
    * `A/B` is in the search scope with `A/B/C` excluded. Including the parent
-   * `A` drops that exclusion for as long as the job waits; if the job never
-   * passes the confirmation step, the scope goes back to what it was.
+   * `A` drops no exclusion under it, whether the job passes the confirmation
+   * step, is cancelled, fails, or the app restarts (MVP spec, "포함과 제외가
+   * 겹칠 때").
    */
   async function setUp() {
     harness = new Harness({ confirmationThreshold: 1 });
+    // Two new documents in `A`, so including it asks for confirmation.
+    harness.write('A/next.md', '다음 문서');
     harness.write('A/top.md', '상위 문서');
     harness.write('A/B/open.md', '공개 문서');
-    const secret = harness.write('A/B/C/secret.md', '비밀 문서');
+    harness.write('A/B/C/secret.md', '비밀 문서');
     harness.store.includeScope(harness.path('A', 'B'));
     harness.store.excludeScope(harness.path('A', 'B', 'C'));
     await refreshAndWait();
@@ -316,32 +319,64 @@ describe('a new include that does not pass the confirmation step keeps exclusion
       { path: harness.path('A', 'B', 'C'), kind: 'exclude' },
     ]);
     expect(harness.found('문서')).toEqual([harness.path('A', 'B', 'open.md')]);
-    return { before, secret };
+    return before;
   }
 
-  /** The scope is back to `before`, and a refresh still leaves the excluded document out. */
-  async function expectScopeRestored(before: ReturnType<typeof harness.store.scopeEntries>) {
-    expect(harness.store.scopeEntries()).toEqual(before);
+  /** `A/B/C` is still excluded, also after a refresh, and its document is not searchable. */
+  async function expectExclusionKept() {
+    expect(harness.store.scopeEntries()).toContainEqual({
+      path: harness.path('A', 'B', 'C'),
+      kind: 'exclude',
+    });
     expect(harness.store.pendingIncludes()).toEqual([]);
     const { end } = await refreshAndWait();
     expect(end.type).toBe('published');
     expect(harness.found('비밀')).toEqual([]);
+  }
+
+  /** The include of `A` is gone and the scope is what it was before. */
+  function expectIncludeUndone(before: ReturnType<typeof harness.store.scopeEntries>) {
+    expect(harness.store.scopeEntries()).toEqual(before);
     expect(harness.found('문서')).toEqual([harness.path('A', 'B', 'open.md')]);
   }
 
-  it('restores the exclusion when the confirmation is cancelled', async () => {
-    const { before } = await setUp();
+  it('keeps the exclusion when the user confirms, also after a restart', async () => {
+    await setUp();
+    const job = await harness.engine.include(harness.path('A'));
+    await harness.next('confirmation-required', job.id);
+
+    harness.engine.confirm(job.id);
+    expect(await harness.settled(job.id)).toMatchObject({ type: 'published' });
+    expect(harness.found('비밀')).toEqual([]);
+    harness.restart();
+
+    expect(harness.store.scopeEntries()).toEqual([
+      { path: harness.path('A'), kind: 'include' },
+      { path: harness.path('A', 'B'), kind: 'include' },
+      { path: harness.path('A', 'B', 'C'), kind: 'exclude' },
+    ]);
+    await expectExclusionKept();
+    expect(harness.found('문서')).toEqual([
+      harness.path('A', 'B', 'open.md'),
+      harness.path('A', 'next.md'),
+      harness.path('A', 'top.md'),
+    ]);
+  });
+
+  it('keeps the exclusion and takes the include back when the confirmation is cancelled', async () => {
+    const before = await setUp();
     const job = await harness.engine.include(harness.path('A'));
     await harness.next('confirmation-required', job.id);
 
     harness.engine.cancel(job.id);
 
     expect(await harness.settled(job.id)).toMatchObject({ type: 'cancelled' });
-    await expectScopeRestored(before);
+    await expectExclusionKept();
+    expectIncludeUndone(before);
   });
 
-  it('restores the exclusion when the job is cancelled while waiting', async () => {
-    const { before } = await setUp();
+  it('keeps the exclusion and takes the include back when the job is cancelled while waiting', async () => {
+    const before = await setUp();
     harness.write('X/one.md', '하나');
     harness.write('X/two.md', '둘');
     const ahead = await harness.engine.include(harness.path('X'));
@@ -354,11 +389,12 @@ describe('a new include that does not pass the confirmation step keeps exclusion
     await harness.settled(ahead.id);
 
     expect(harness.engine.jobs().find((j) => j.id === waiting.id)?.status).toBe('cancelled');
-    await expectScopeRestored(before);
+    await expectExclusionKept();
+    expectIncludeUndone(before);
   });
 
-  it('restores the exclusion when the job fails before the confirmation step', async () => {
-    const { before } = await setUp();
+  it('keeps the exclusion and takes the include back when the job fails before the confirmation step', async () => {
+    const before = await setUp();
     vi.spyOn(harness.store, 'liveFilesUnder').mockImplementationOnce(() => {
       throw new Error('database is locked');
     });
@@ -369,33 +405,167 @@ describe('a new include that does not pass the confirmation step keeps exclusion
       type: 'failed',
       message: 'database is locked',
     });
-    await expectScopeRestored(before);
+    await expectExclusionKept();
+    expectIncludeUndone(before);
   });
 
-  it('restores the exclusion when the app stops during the confirmation', async () => {
-    const { before } = await setUp();
+  it('keeps the exclusion and takes the include back when the app stops during the confirmation', async () => {
+    const before = await setUp();
     const job = await harness.engine.include(harness.path('A'));
     await harness.next('confirmation-required', job.id);
 
     harness.restart();
 
-    await expectScopeRestored(before);
+    await expectExclusionKept();
+    expectIncludeUndone(before);
   });
+});
 
-  it('drops the exclusion for good once the user confirms', async () => {
-    const { secret } = await setUp();
-    const job = await harness.engine.include(harness.path('A'));
+describe('including an item the user excluded', () => {
+  /** `A` is in the search scope and the user excluded `A/X` inside it. */
+  async function setUp() {
+    harness = new Harness({ confirmationThreshold: 1 });
+    harness.write('A/open.md', '공개 문서');
+    harness.write('A/X/one.md', '숨긴 문서 하나');
+    harness.write('A/X/two.md', '숨긴 문서 둘');
+    harness.store.includeScope(harness.path('A'));
+    harness.store.excludeScope(harness.path('A', 'X'));
+    await refreshAndWait();
+    const before = harness.store.scopeEntries();
+    expect(before).toEqual([
+      { path: harness.path('A'), kind: 'include' },
+      { path: harness.path('A', 'X'), kind: 'exclude' },
+    ]);
+    return before;
+  }
+
+  async function expectExclusionBack(before: ReturnType<typeof harness.store.scopeEntries>) {
+    expect(harness.store.scopeEntries()).toEqual(before);
+    expect(harness.store.pendingIncludes()).toEqual([]);
+    await refreshAndWait();
+    expect(harness.found('문서')).toEqual([harness.path('A', 'open.md')]);
+  }
+
+  it('drops only its own exclusion once confirmed, without a separate include entry', async () => {
+    await setUp();
+    const job = await harness.engine.include(harness.path('A', 'X'));
     await harness.next('confirmation-required', job.id);
-
     harness.engine.confirm(job.id);
-    expect(await harness.settled(job.id)).toMatchObject({ type: 'published' });
+    await harness.settled(job.id);
     harness.restart();
+
+    expect(harness.store.scopeEntries()).toEqual([{ path: harness.path('A'), kind: 'include' }]);
+    await refreshAndWait();
+    expect(harness.found('문서')).toEqual([
+      harness.path('A', 'X', 'one.md'),
+      harness.path('A', 'X', 'two.md'),
+      harness.path('A', 'open.md'),
+    ]);
+  });
+
+  it('puts the exclusion back when the confirmation is cancelled', async () => {
+    const before = await setUp();
+    const job = await harness.engine.include(harness.path('A', 'X'));
+    await harness.next('confirmation-required', job.id);
+
+    harness.engine.cancel(job.id);
+
+    expect(await harness.settled(job.id)).toMatchObject({ type: 'cancelled' });
+    await expectExclusionBack(before);
+  });
+
+  it('puts the exclusion back when the app stops during the confirmation', async () => {
+    const before = await setUp();
+    const job = await harness.engine.include(harness.path('A', 'X'));
+    await harness.next('confirmation-required', job.id);
+
+    harness.restart();
+
+    await expectExclusionBack(before);
+  });
+});
+
+describe('taking a folder out of the search scope', () => {
+  it('keeps the exclusions and includes recorded under it', async () => {
+    harness = new Harness();
+    harness.write('A/top.md', '상위 문서');
+    harness.write('A/B/open.md', '공개 문서');
+    harness.write('A/B/C/secret.md', '비밀 문서');
+    await includeAndWait(harness.path('A', 'B'));
+    await includeAndWait(harness.path('A'));
+    harness.store.excludeScope(harness.path('A', 'B', 'C'));
+    expect(harness.found('비밀')).toEqual([]);
+
+    harness.store.excludeScope(harness.path('A'));
 
     expect(harness.store.scopeEntries()).toEqual([
-      { path: harness.path('A'), kind: 'include' },
       { path: harness.path('A', 'B'), kind: 'include' },
+      { path: harness.path('A', 'B', 'C'), kind: 'exclude' },
     ]);
-    expect(harness.found('비밀')).toEqual([secret]);
+    expect(harness.found('문서')).toEqual([harness.path('A', 'B', 'open.md')]);
+    await refreshAndWait();
+    expect(harness.found('비밀')).toEqual([]);
+    expect(harness.found('문서')).toEqual([harness.path('A', 'B', 'open.md')]);
+  });
+});
+
+describe('hidden items', () => {
+  it('skips hidden items inside an included folder', async () => {
+    harness = new Harness();
+    harness.write('f/a.md', '보이는 메모');
+    harness.write('f/.h/note.md', '숨긴 메모');
+    harness.write('f/.secret.md', '숨긴 파일 메모');
+    await includeAndWait(harness.path('f'));
+
+    expect(harness.found('메모')).toEqual([harness.path('f', 'a.md')]);
+  });
+
+  it('keeps a hidden item the user included directly after the folder above is refreshed', async () => {
+    harness = new Harness();
+    harness.write('f/a.md', '보이는 메모');
+    harness.write('f/.h/note.md', '숨긴 메모');
+    harness.write('f/.h/.deeper/x.md', '더 숨긴 메모');
+    await includeAndWait(harness.path('f'));
+    await includeAndWait(harness.path('f', '.h'));
+    const expected = [harness.path('f', '.h', 'note.md'), harness.path('f', 'a.md')];
+    expect(harness.found('메모')).toEqual(expected);
+
+    await includeAndWait(harness.path('f'));
+    expect(harness.found('메모')).toEqual(expected);
+    await refreshAndWait();
+    expect(harness.found('메모')).toEqual(expected);
+    harness.restart();
+    await refreshAndWait();
+    expect(harness.found('메모')).toEqual(expected);
+  });
+
+  it('keeps a hidden item included before its parent folder', async () => {
+    harness = new Harness();
+    harness.write('g/a.md', '보이는 메모');
+    harness.write('g/.h/note.md', '숨긴 메모');
+    await includeAndWait(harness.path('g', '.h'));
+    await includeAndWait(harness.path('g'));
+    await refreshAndWait();
+
+    expect(harness.found('메모')).toEqual([
+      harness.path('g', '.h', 'note.md'),
+      harness.path('g', 'a.md'),
+    ]);
+  });
+
+  it('keeps a file included directly inside a hidden folder of an included folder', async () => {
+    harness = new Harness();
+    harness.write('f/a.md', '보이는 메모');
+    harness.write('f/.h/note.md', '숨긴 메모');
+    harness.write('f/.h/other.md', '다른 숨긴 메모');
+    await includeAndWait(harness.path('f'));
+    await includeAndWait(harness.path('f', '.h', 'note.md'));
+    await refreshAndWait();
+
+    expect(harness.found('메모')).toEqual([
+      harness.path('f', '.h', 'note.md'),
+      harness.path('f', 'a.md'),
+    ]);
   });
 });
 

@@ -8,7 +8,7 @@ import { EMBEDDING_BATCH, type Embedder } from './embedder';
 import { documentKind, extractText, maxFileBytes } from './extract';
 import { nodeFileSystem, skipReasonOf, type FileSystem } from './file-system';
 import type { IndexStore, LiveFile } from './index-store';
-import { isInTrash, walk, yieldToEventLoop, type FoundDocument } from './scan';
+import { isInTrash, isSkippedName, walk, yieldToEventLoop, type FoundDocument } from './scan';
 
 /**
  * A job that newly includes items outside the search scope waits for the
@@ -93,15 +93,17 @@ export class IndexingEngine {
     this.onIdle = options.onIdle;
 
     // Jobs do not survive a restart. Items still waiting for confirmation were
-    // never confirmed, so they leave the search scope again and the exclusions
-    // they dropped come back.
+    // never confirmed, so the scope goes back to what it was before they were
+    // included.
     this.store.discardAllStaged();
     for (const path of this.store.pendingIncludes()) this.store.undoPendingInclude(path);
   }
 
   /**
-   * Puts an item in the search scope and queues a job for it. An item already
-   * in scope is refreshed instead, and that job never asks for confirmation.
+   * Puts an item in the search scope and queues a job for it. Only the item's
+   * own exclusion is dropped; items the user excluded under it stay out. An
+   * item a scan of the search scope already reaches is refreshed instead, and
+   * that job never asks for confirmation.
    */
   async include(path: string): Promise<IndexJob> {
     const target = this.trim(path);
@@ -122,8 +124,13 @@ export class IndexingEngine {
     if (stat.isFile ? !documentKind(this.path.basename(target)) : !stat.isDirectory)
       throw new EngineError('invalid-input', 'Only TXT, Markdown, and PDF files can be included.');
 
-    if (this.store.inScope(target)) return this.enqueue(target, []);
-    this.store.includePending(target);
+    const includes = this.includeEntries();
+    const reached = this.reaches(target, includes, includes, (p) => this.store.inScope(p));
+    if (this.store.inScope(target) && (includes.has(target) || reached))
+      return this.enqueue(target, []);
+    // A hidden item under an included folder is in scope but skipped by its
+    // scan, so it gets its own include entry and stays in after a refresh.
+    this.store.includePending(target, { direct: !reached });
     return this.enqueue(target, [target]);
   }
 
@@ -296,10 +303,12 @@ export class IndexingEngine {
     const inScope = (path: string) =>
       this.store.inScope(path) && !blocked.some((b) => this.isSameOrUnder(path, b));
 
-    const walked = await walk(this.walkRoots(root, inScope), {
+    const includes = this.includeEntries();
+    const walked = await walk(this.walkRoots(root, includes, inScope), {
       fs: this.fs,
       join: (folder, name) => this.path.join(folder, name),
       inScope,
+      included: (path) => includes.has(path),
       signal: job.abort.signal,
     });
 
@@ -433,17 +442,53 @@ export class IndexingEngine {
 
   /**
    * The folders and files to walk: the job's root and the included items under
-   * it, without items another walked root already reaches.
+   * it, without items a walk from another root already reaches.
    */
-  private walkRoots(root: string | null, inScope: (path: string) => boolean): string[] {
-    const includes = this.store
-      .scopeEntries()
-      .filter((entry) => entry.kind === 'include')
-      .map((entry) => entry.path)
-      .filter((path) => root === null || this.isSameOrUnder(path, root));
-    const candidates = [...new Set(root !== null ? [root, ...includes] : includes)];
-    return candidates.filter(
-      (path) => inScope(path) && (path === root || !inScope(this.path.dirname(path))),
+  private walkRoots(
+    root: string | null,
+    includes: Set<string>,
+    inScope: (path: string) => boolean,
+  ): string[] {
+    const under = [...includes].filter((path) => root === null || this.isSameOrUnder(path, root));
+    // Shorter paths first, so a folder is a root before the items under it.
+    const candidates = [...new Set(root !== null ? [root, ...under] : under)].sort(
+      (a, b) => a.length - b.length,
+    );
+    const roots = new Set<string>();
+    for (const path of candidates)
+      if (inScope(path) && (path === root || !this.reaches(path, roots, includes, inScope)))
+        roots.add(path);
+    return [...roots];
+  }
+
+  /**
+   * Whether a walk from one of `roots` reaches `path`: every folder between
+   * them is in scope, and every name below the root is neither hidden nor a
+   * trash folder unless the user included that item directly. The item's own
+   * scope entry is not checked.
+   */
+  private reaches(
+    path: string,
+    roots: Set<string>,
+    includes: Set<string>,
+    inScope: (path: string) => boolean,
+  ): boolean {
+    for (let current = path; ;) {
+      const parent = this.path.dirname(current);
+      if (parent === current) return false;
+      if (!includes.has(current) && isSkippedName(this.path.basename(current))) return false;
+      if (!inScope(parent)) return false;
+      if (roots.has(parent)) return true;
+      current = parent;
+    }
+  }
+
+  private includeEntries(): Set<string> {
+    return new Set(
+      this.store
+        .scopeEntries()
+        .filter((entry) => entry.kind === 'include')
+        .map((entry) => entry.path),
     );
   }
 
@@ -530,7 +575,8 @@ export class IndexingEngine {
 
   /**
    * Takes items a job newly included back out of the scope, if it has not
-   * passed confirmation, and restores the exclusions inside them.
+   * passed confirmation, and restores their own exclusions. Exclusions under
+   * them were never dropped.
    */
   private undoIncludes(job: Job): void {
     if (!job.pending) return;
