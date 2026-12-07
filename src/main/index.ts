@@ -1,9 +1,22 @@
 import { join } from 'node:path';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain, utilityProcess } from 'electron';
 import { IndexingWorker } from './indexing-worker';
+import { registerSearchScopeIpc } from './search-scope-ipc';
 import { createWindowOptions } from './window-options';
 
-const indexingWorker = new IndexingWorker(join(import.meta.dirname, 'indexing-worker.js'));
+// End-to-end tests point the app at a temporary data folder.
+const userDataDir = process.env.AIF_USER_DATA_DIR;
+if (userDataDir) app.setPath('userData', userDataDir);
+
+const indexingWorker = new IndexingWorker(() =>
+  utilityProcess.fork(join(import.meta.dirname, 'indexing-worker.js'), [app.getPath('userData')], {
+    serviceName: 'AI Finder indexing',
+  }),
+);
+
+registerSearchScopeIpc(ipcMain, indexingWorker, (channel, payload) => {
+  for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, payload);
+});
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
@@ -23,7 +36,6 @@ function createMainWindow(): void {
 }
 
 void app.whenReady().then(() => {
-  indexingWorker.start();
   createMainWindow();
 
   // macOS keeps the app running without windows and reopens one from the Dock.

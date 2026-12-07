@@ -36,6 +36,14 @@ Run `npm install` once after cloning. It installs the Git hooks through Husky. R
 
 `npm run visual` runs the prototype's visual reference tests in `../docs/prototypes/finder/visual` against the renderer dev server, as described in the screen contract. Run `npm install` in that folder first. The script starts the renderer dev server, or uses `TARGET_URL` if a server is already running, and passes extra arguments to Playwright, for example `npm run visual -- -g "01"`. Set `AIF_VISUAL_DIR` when this repository is not checked out as `desktop/` in the project. Failed states leave expected, actual, and diff images in the visual folder's `test-results/`.
 
+Some tests are slow or need files that are not in the repository, so they run only when asked:
+
+| Command                                                    | What it checks                                                                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `AIF_SCALE=1 npm test`                                     | Search time of the index store at MVP scale (2,000 documents)                                                     |
+| `AIF_MODEL_PATH=<KURE-v1-Q8_0.gguf> npm test`              | The KURE-v1 embedder with the real model file                                                                     |
+| `AIF_MODEL_PATH=<KURE-v1-Q8_0.gguf> npm run test:electron` | Builds the app and checks in Electron that main and the renderer stay responsive while the worker processes files |
+
 Before each commit, the pre-commit hook runs ESLint and Prettier on staged files, then the type check and the process boundary check. A failed check stops the commit. On every pull request and every push to `main`, GitHub Actions runs `.github/workflows/check.yml`, which runs all of the checks.
 
 ## Running the app
@@ -47,7 +55,7 @@ Before each commit, the pre-commit hook runs ESLint and Prettier on staged files
 | `npm run build`        | Builds the main process, preload script, indexing worker, and renderer into `out/`                                     |
 | `npm start`            | Opens the app from the last build                                                                                      |
 
-The main process opens one 1280 × 800 window and starts the indexing worker as an Electron `utilityProcess`. The worker stops when the app quits. The renderer runs sandboxed with context isolation and reaches the rest of the app only through the preload API.
+The main process opens one 1280 × 800 window. It starts the indexing worker as an Electron `utilityProcess` on the first search scope request, and the worker exits after three minutes without a job, which unloads the embedding model, or when the app quits. The renderer runs sandboxed with context isolation and reaches the rest of the app only through the preload API.
 
 ## Development status
 

@@ -1,0 +1,228 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IndexingWorker } from '../../src/main/indexing-worker';
+import { registerSearchScopeIpc } from '../../src/main/search-scope-ipc';
+import { IPC } from '../../src/shared/ipc-channels';
+import type { Result } from '../../src/shared/result';
+import type { IndexEvent, IndexJob } from '../../src/shared/search-scope';
+import { FakeProcess } from './fake-worker-process';
+
+type Handler = (event: unknown, ...args: unknown[]) => unknown;
+
+const job = (id: string, status: IndexJob['status'] = 'waiting'): IndexJob => ({
+  id,
+  rootPath: '/docs',
+  status,
+  total: 0,
+  done: 0,
+  currentPath: null,
+  removed: 0,
+  other: 0,
+  skipped: [],
+});
+
+function setup() {
+  const handlers = new Map<string, Handler>();
+  const processes: FakeProcess[] = [];
+  const worker = new IndexingWorker(() => {
+    const child = new FakeProcess();
+    processes.push(child);
+    return child;
+  });
+  const broadcasts: [string, IndexEvent][] = [];
+  const mirror = registerSearchScopeIpc(
+    {
+      handle: (channel, listener) => {
+        handlers.set(channel, listener);
+      },
+    },
+    worker,
+    (channel, payload) => broadcasts.push([channel, payload]),
+  );
+
+  /** Calls a handler the way ipcRenderer.invoke would. */
+  const invoke = (channel: string, ...args: unknown[]) => {
+    const handler = handlers.get(channel);
+    if (!handler) throw new Error(`No handler for ${channel}`);
+    return Promise.resolve(handler({}, ...args)) as Promise<Result<unknown>>;
+  };
+
+  /** The worker process, answering its last request with `result`. */
+  const answer = (result: Result<unknown>) => {
+    const child = processes.at(-1);
+    if (!child) throw new Error('The worker was not started.');
+    child.send({ type: 'response', id: child.lastRequestId(), result });
+  };
+
+  const event = (payload: IndexEvent) => {
+    processes.at(-1)?.send({ type: 'event', event: payload });
+  };
+
+  return { handlers, processes, broadcasts, mirror, invoke, answer, event };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('search scope job calls in main', () => {
+  it('registers the job calls of the preload API', () => {
+    const { handlers } = setup();
+    expect([...handlers.keys()].sort()).toEqual(
+      [
+        IPC.searchScope.include,
+        IPC.searchScope.refresh,
+        IPC.searchScope.cancelJob,
+        IPC.searchScope.confirmJob,
+        IPC.searchScope.jobs,
+      ].sort(),
+    );
+  });
+
+  it('rejects invalid input without starting the worker', async () => {
+    const { invoke, processes } = setup();
+    for (const [channel, input] of [
+      [IPC.searchScope.include, ''],
+      [IPC.searchScope.include, 42],
+      [IPC.searchScope.cancelJob, ''],
+      [IPC.searchScope.confirmJob, undefined],
+    ] as const) {
+      await expect(invoke(channel, input)).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'invalid-input' },
+      });
+    }
+    expect(processes).toHaveLength(0);
+  });
+
+  it('sends a valid include to the worker and remembers the job it returns', async () => {
+    const { invoke, answer, processes, mirror } = setup();
+    const reply = invoke(IPC.searchScope.include, '/docs');
+    expect(processes[0]?.sent).toEqual([
+      { type: 'request', id: 1, method: 'include', path: '/docs' },
+    ]);
+    answer({ ok: true, value: job('a') });
+    await expect(reply).resolves.toEqual({ ok: true, value: job('a') });
+    expect(mirror.has('a')).toBe(true);
+  });
+
+  it('passes worker errors through unchanged', async () => {
+    const { invoke, answer } = setup();
+    const reply = invoke(IPC.searchScope.include, '/missing');
+    answer({ ok: false, error: { code: 'not-found', message: '/missing does not exist.' } });
+    await expect(reply).resolves.toEqual({
+      ok: false,
+      error: { code: 'not-found', message: '/missing does not exist.' },
+    });
+  });
+
+  it('forwards worker events to the windows and answers jobs() from them', async () => {
+    const { invoke, answer, event, broadcasts, processes } = setup();
+    const reply = invoke(IPC.searchScope.refresh);
+    answer({ ok: true, value: job('a') });
+    await reply;
+
+    event({ type: 'scan-started', jobId: 'a' });
+    event({ type: 'document-moved', fileId: 'f' as never, fromPath: '/a', toPath: '/b' });
+    expect(broadcasts).toEqual([
+      [IPC.searchScope.event, { type: 'scan-started', jobId: 'a' }],
+      [
+        IPC.searchScope.event,
+        { type: 'document-moved', fileId: 'f', fromPath: '/a', toPath: '/b' },
+      ],
+    ]);
+
+    const sentBefore = processes[0]?.sent.length;
+    await expect(invoke(IPC.searchScope.jobs)).resolves.toEqual({
+      ok: true,
+      value: [job('a', 'scanning')],
+    });
+    // jobs() does not wake or ask the worker.
+    expect(processes[0]?.sent.length).toBe(sentBefore);
+  });
+
+  it('answers jobs() before the worker ever started', async () => {
+    const { invoke, processes } = setup();
+    await expect(invoke(IPC.searchScope.jobs)).resolves.toEqual({ ok: true, value: [] });
+    expect(processes).toHaveLength(0);
+  });
+
+  it('returns not-found for jobs it does not know', async () => {
+    const { invoke, processes } = setup();
+    for (const channel of [IPC.searchScope.cancelJob, IPC.searchScope.confirmJob])
+      await expect(invoke(channel, 'nope')).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'not-found' },
+      });
+    expect(processes).toHaveLength(0);
+  });
+
+  it('confirms and cancels live jobs through the worker', async () => {
+    const { invoke, answer, event, processes } = setup();
+    const included = invoke(IPC.searchScope.include, '/big');
+    answer({ ok: true, value: job('a') });
+    await included;
+    event({ type: 'confirmation-required', jobId: 'a', total: 2500 });
+
+    const confirmed = invoke(IPC.searchScope.confirmJob, 'a');
+    expect(processes[0]?.sent.at(-1)).toMatchObject({ method: 'confirmJob', jobId: 'a' });
+    answer({ ok: true, value: job('a', 'running') });
+    await expect(confirmed).resolves.toEqual({ ok: true, value: job('a', 'running') });
+
+    const cancelled = invoke(IPC.searchScope.cancelJob, 'a');
+    expect(processes[0]?.sent.at(-1)).toMatchObject({ method: 'cancelJob', jobId: 'a' });
+    answer({ ok: true, value: null });
+    await expect(cancelled).resolves.toEqual({ ok: true, value: null });
+  });
+
+  it('settles calls on finished jobs in main without waking the worker', async () => {
+    const { invoke, answer, event, processes } = setup();
+    const included = invoke(IPC.searchScope.include, '/docs');
+    answer({ ok: true, value: job('a') });
+    await included;
+    event({ type: 'cancelled', jobId: 'a' });
+    // The worker went idle and exited.
+    processes[0]?.send({ type: 'idle' });
+    processes[0]?.exit(0);
+
+    await expect(invoke(IPC.searchScope.cancelJob, 'a')).resolves.toEqual({
+      ok: true,
+      value: null,
+    });
+    await expect(invoke(IPC.searchScope.confirmJob, 'a')).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'cancelled' },
+    });
+    expect(processes).toHaveLength(1);
+  });
+
+  it('fails live jobs and tells the windows when the worker crashes', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { invoke, answer, event, processes, broadcasts } = setup();
+    const included = invoke(IPC.searchScope.include, '/docs');
+    answer({ ok: true, value: job('a') });
+    await included;
+    event({ type: 'scan-started', jobId: 'a' });
+
+    processes[0]?.exit(1);
+    expect(broadcasts.at(-1)).toEqual([
+      IPC.searchScope.event,
+      { type: 'failed', jobId: 'a', message: 'The indexing worker stopped.' },
+    ]);
+    await expect(invoke(IPC.searchScope.jobs)).resolves.toMatchObject({
+      value: [{ id: 'a', status: 'failed' }],
+    });
+  });
+
+  it('does not fail jobs when the worker exits after going idle', async () => {
+    const { invoke, answer, event, processes, broadcasts } = setup();
+    const included = invoke(IPC.searchScope.include, '/docs');
+    answer({ ok: true, value: job('a') });
+    await included;
+    event({ type: 'published', jobId: 'a', indexVersion: 1 });
+    const before = broadcasts.length;
+
+    processes[0]?.send({ type: 'idle' });
+    processes[0]?.exit(0);
+    expect(broadcasts).toHaveLength(before);
+  });
+});

@@ -21,7 +21,8 @@
     "test:ui": "playwright test",
     "visual": "node scripts/visual-check.mjs",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run deps:check && npm run unused && npm test && npm run test:ui",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:electron": "electron-vite build && playwright test -c playwright.electron.config.ts"
   },
   "lint-staged": {
     "*.{ts,tsx,js,mjs,cjs}": [
@@ -57,6 +58,7 @@
   "main": "out/main/index.js",
   "dependencies": {
     "better-sqlite3": "^13.2.0",
+    "node-llama-cpp": "^3.22.4",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
