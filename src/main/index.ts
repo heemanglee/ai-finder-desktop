@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, screen } from 'electron';
 import { registerBrowseIpc } from './files/browse-ipc';
 import { IndexingWorker } from './indexing-worker';
 import { createWindowOptions } from './window-options';
+import { registerFileOpsIpc } from './file-ops-ipc';
 
 const indexingWorker = new IndexingWorker(join(import.meta.dirname, 'indexing-worker.js'));
 
@@ -46,3 +47,5 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   indexingWorker.stop();
 });
+
+registerFileOpsIpc();
