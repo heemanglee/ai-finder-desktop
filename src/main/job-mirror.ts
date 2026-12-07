@@ -8,6 +8,17 @@ const LIVE = new Set<IndexJob['status']>([
   'running',
 ]);
 
+/** How far a job has come. A reply never moves a job back to an earlier step. */
+const STEP: Record<IndexJob['status'], number> = {
+  waiting: 0,
+  scanning: 1,
+  'awaiting-confirmation': 2,
+  running: 3,
+  done: 4,
+  cancelled: 4,
+  failed: 4,
+};
+
 /**
  * Main's copy of the jobs, built from the worker's events. `searchScope.jobs()`
  * reads it, so it answers without waking the worker, and the list survives the
@@ -31,17 +42,24 @@ export class JobMirror {
     return this.find(jobId) !== undefined;
   }
 
-  /** Takes the job state from a worker reply, which is at least as new as the events before it. */
+  /**
+   * Takes a job from a worker reply. The reply is a snapshot from when the
+   * worker handled the request, and events sent after it can arrive first: a
+   * confirmed job may already report its first document. So a known job only
+   * moves its status forward, and its progress stays as the events left it.
+   */
   upsert(job: IndexJob): void {
-    const index = this.list.findIndex((candidate) => candidate.id === job.id);
-    const copy = { ...job, skipped: [...job.skipped] };
-    if (index >= 0) this.list[index] = copy;
-    else this.list = [copy, ...this.list].slice(0, KEPT_JOBS);
+    const known = this.find(job.id);
+    if (!known) {
+      this.put(job);
+      return;
+    }
+    if (STEP[job.status] > STEP[known.status]) known.status = job.status;
   }
 
   apply(event: IndexEvent): void {
     if (event.type === 'job-queued') {
-      this.upsert(event.job);
+      this.put(event.job);
       return;
     }
     if (event.type === 'document-moved') return;
@@ -94,6 +112,14 @@ export class JobMirror {
       .map((job) => ({ type: 'failed', jobId: job.id, message }));
     for (const event of events) this.apply(event);
     return events;
+  }
+
+  /** Adds a job or replaces it with a newer state from the event stream. */
+  private put(job: IndexJob): void {
+    const index = this.list.findIndex((candidate) => candidate.id === job.id);
+    const copy = { ...job, skipped: [...job.skipped] };
+    if (index >= 0) this.list[index] = copy;
+    else this.list = [copy, ...this.list].slice(0, KEPT_JOBS);
   }
 
   private find(jobId: string): IndexJob | undefined {

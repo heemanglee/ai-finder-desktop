@@ -102,6 +102,38 @@ describe("main's copy of the jobs", () => {
     expect(mirror.jobs()[0]?.status).toBe('running');
   });
 
+  it('keeps the progress of a confirmed job when the confirm reply arrives after its first document', () => {
+    const mirror = new JobMirror();
+    mirror.apply(queued('a'));
+    mirror.apply({ type: 'scan-started', jobId: 'a' });
+    mirror.apply({ type: 'confirmation-required', jobId: 'a', total: 2500 });
+    const reply = { ...only(mirror), status: 'running' as const };
+    mirror.apply({ type: 'document-started', jobId: 'a', fileId: id('f1'), path: '/docs/a.md' });
+    mirror.apply({ type: 'document-finished', jobId: 'a', fileId: id('f1'), path: '/docs/a.md' });
+    mirror.apply({ type: 'document-started', jobId: 'a', fileId: id('f2'), path: '/docs/b.md' });
+
+    mirror.upsert(reply);
+
+    expect(only(mirror)).toMatchObject({
+      status: 'running',
+      total: 2500,
+      done: 1,
+      currentPath: '/docs/b.md',
+    });
+  });
+
+  it('does not move a finished job back with a late reply', () => {
+    const mirror = new JobMirror();
+    mirror.apply(queued('a'));
+    const reply = { ...only(mirror), status: 'scanning' as const };
+    mirror.apply({ type: 'published', jobId: 'a', indexVersion: 1 });
+
+    mirror.upsert(reply);
+
+    expect(only(mirror).status).toBe('done');
+    expect(mirror.isLive('a')).toBe(false);
+  });
+
   it('keeps the 50 newest jobs', () => {
     const mirror = new JobMirror();
     for (let i = 0; i < 60; i++) mirror.apply(queued(`job-${String(i)}`));
