@@ -17,6 +17,20 @@ export interface FolderView {
   summary: string | null;
 }
 
+/**
+ * Preload calls resolve to a Result, but `ipcRenderer.invoke` still rejects when
+ * main has no handler for the channel. That becomes an `internal` error too.
+ */
+async function settle<T extends { ok: boolean }>(
+  call: () => Promise<T>,
+): Promise<T | { ok: false; error: ApiError }> {
+  try {
+    return await call();
+  } catch (error) {
+    return { ok: false, error: { code: 'internal', message: String(error) } };
+  }
+}
+
 /** Loads a folder's entries, their search states, and its summary through the preload API. */
 export async function loadFolderView(
   api: AiFinderApi,
@@ -25,9 +39,11 @@ export async function loadFolderView(
   const listing = await api.files.listFolder(path);
   if (!listing.ok) return listing;
   const entries = sortEntries(listing.value.entries);
+  // The ✦ marks and the summary only decorate the list. If main cannot answer them
+  // (no handler yet, or a failure), the folder still opens without them.
   const [marks, summary] = await Promise.all([
-    api.searchScope.itemStates(entries.map((entry) => entry.path)),
-    api.assistant.folderSummary(path),
+    settle(() => api.searchScope.itemStates(entries.map((entry) => entry.path))),
+    settle(() => api.assistant.folderSummary(path)),
   ]);
   return {
     ok: true,
@@ -61,20 +77,6 @@ interface BrowserState {
 type History = Pick<BrowserState, 'backStack' | 'forwardStack'>;
 
 let latestRequest = 0;
-
-/**
- * Preload calls resolve to a Result, but `ipcRenderer.invoke` still rejects when
- * main has no handler for the channel. That becomes an `internal` error too.
- */
-async function settle<T extends { ok: boolean }>(
-  call: () => Promise<T>,
-): Promise<T | { ok: false; error: ApiError }> {
-  try {
-    return await call();
-  } catch (error) {
-    return { ok: false, error: { code: 'internal', message: String(error) } };
-  }
-}
 
 export const useBrowserStore = create<BrowserState>()((set, get) => {
   /**

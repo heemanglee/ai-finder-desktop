@@ -23,6 +23,24 @@ describe('loadFolderView with the mock preload', () => {
     expect(view.summary).toMatch(/^desktop · tests · src .* 폴더에 걸쳐 README, AGENTS, CLAUDE, /);
   });
 
+  it('opens the folder without marks or summary when main does not answer them', async () => {
+    const api = createMockApi();
+    const noHandler = (channel: string) => () =>
+      Promise.reject(new Error(`No handler registered for '${channel}'`));
+    const partial: AiFinderApi = {
+      ...api,
+      searchScope: { ...api.searchScope, itemStates: noHandler('searchScope:itemStates') },
+      assistant: { ...api.assistant, folderSummary: noHandler('assistant:folderSummary') },
+    };
+
+    const result = await loadFolderView(partial, '/홈/ai-finder');
+    if (!result.ok) throw new Error(result.error.message);
+
+    expect(result.view.entries).toHaveLength(5);
+    expect(result.view.marks).toEqual({});
+    expect(result.view.summary).toBeNull();
+  });
+
   it('returns the error of a folder that does not exist', async () => {
     const result = await loadFolderView(createMockApi(), '/홈/없음');
 
