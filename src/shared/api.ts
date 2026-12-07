@@ -27,6 +27,10 @@ export interface AiFinderApi {
      * `listFolder` call that follows.
      */
     startFolder(): Promise<Result<string>>;
+    /**
+     * The items in a folder, without hidden items (names starting with a dot).
+     * Opening a subfolder in the list is another call with its path.
+     */
     listFolder(path: string): Promise<Result<FolderListing>>;
     readText(path: string): Promise<Result<TextFile>>;
     /** Fails with `modified-on-disk` when the file changed on disk after `modifiedAt`. */

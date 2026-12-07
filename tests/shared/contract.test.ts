@@ -56,7 +56,9 @@ describe('preload API contract', () => {
   });
 
   it('tells sidebar places apart by role, not by name', () => {
-    expectTypeOf<PlaceRole>().toEqualTypeOf<'home' | 'trash' | 'folder'>();
+    expectTypeOf<PlaceRole>().toEqualTypeOf<
+      'home' | 'desktop' | 'documents' | 'downloads' | 'trash' | 'folder'
+    >();
     expectTypeOf<SidebarPlace>().toEqualTypeOf<{
       section: 'favorites' | 'locations';
       name: string;

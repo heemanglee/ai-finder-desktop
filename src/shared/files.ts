@@ -18,6 +18,11 @@ export interface FileEntry {
   size: number;
   /** ISO 8601 time of the last change. */
   modifiedAt: string;
+  /**
+   * Whether the name starts with a dot. Only the name decides it, on both OSes.
+   * `listFolder` leaves hidden items out, so only a listing's `folder` can be
+   * hidden, such as the macOS trash `~/.Trash`.
+   */
   hidden: boolean;
 }
 
@@ -27,12 +32,13 @@ export interface FolderListing {
 }
 
 /**
- * Which OS location a sidebar place is. Main decides it by comparing the path
- * with the OS locations, never by the name, which changes with the OS language.
+ * Which OS location a sidebar place is. Main decides it from the OS location
+ * the path came from, never from the name, which changes with the OS language.
+ * `desktop`, `documents`, and `downloads` are the default favorites (AIF-15).
  * The renderer picks the icon and the menu from it, and treats a value it does
- * not know as `folder`, so main can add values (AIF-15) before the renderer does.
+ * not know as `folder`, so main can add values before the renderer does.
  */
-export type PlaceRole = 'home' | 'trash' | 'folder';
+export type PlaceRole = 'home' | 'desktop' | 'documents' | 'downloads' | 'trash' | 'folder';
 
 /** A place in the sidebar, such as the home folder or Documents. */
 export interface SidebarPlace {
