@@ -151,10 +151,15 @@ describe('search scope entries', () => {
     expect(store.counts().files).toBe(3);
   });
 
-  it('keeps files that another included folder still covers', () => {
-    store.includeScope('/work/sub');
+  it('keeps files that an include entry under the removed folder still covers', () => {
+    store.includeScope('/work/sub', { direct: true });
     expect(store.excludeScope('/work')).toBe(1);
     expect(found()).toEqual(['/home/d.md', '/work-old/c.md', '/work/sub/b.md']);
+  });
+
+  it('adds no include entry for an item an included folder already covers', () => {
+    store.includeScope('/work/sub');
+    expect(store.scopeEntries()).not.toContainEqual({ path: '/work/sub', kind: 'include' });
   });
 
   it('removes a subfolder of an included folder and records the exclusion', () => {
@@ -164,11 +169,59 @@ describe('search scope entries', () => {
     expect(store.scopeEntries()).toContainEqual({ path: '/work/sub', kind: 'exclude' });
   });
 
-  it('drops earlier exclusions when a folder is included again', () => {
+  it('keeps exclusions under a folder that is included again', () => {
     store.excludeScope('/work/sub');
     store.includeScope('/work');
+    expect(store.inScope('/work/sub/b.md')).toBe(false);
+    expect(store.scopeEntries()).toContainEqual({ path: '/work/sub', kind: 'exclude' });
+  });
+
+  it('drops the exclusion of the item that is included', () => {
+    store.excludeScope('/work/sub');
+    store.includeScope('/work/sub');
     expect(store.inScope('/work/sub/b.md')).toBe(true);
-    expect(store.scopeEntries()).not.toContainEqual({ path: '/work/sub', kind: 'exclude' });
+    expect(store.scopeEntries().filter((e) => e.path === '/work/sub')).toEqual([]);
+  });
+
+  it('keeps exclusions and includes under a folder that is taken out', () => {
+    store.includeScope('/a/b');
+    store.includeScope('/a');
+    store.excludeScope('/a/b/c');
+    store.excludeScope('/a');
+    expect(store.scopeEntries().filter((e) => e.path.startsWith('/a/'))).toEqual([
+      { path: '/a/b', kind: 'include' },
+      { path: '/a/b/c', kind: 'exclude' },
+    ]);
+    expect(store.inScope('/a/b/c/secret.md')).toBe(false);
+  });
+
+  it('undoes a pending include after reopening and puts its own exclusion back', () => {
+    store.excludeScope('/work/sub');
+    store.includeScope('/a/b');
+    store.excludeScope('/a/b/c');
+    const before = store.scopeEntries();
+    store.includePending('/work/sub');
+    store.includePending('/a');
+    expect(store.inScope('/work/sub/b.md')).toBe(true);
+    expect(store.inScope('/a/b/c/secret.md')).toBe(false);
+
+    store.close();
+    store = new IndexStore(join(dir, 'index.db'), { dimensions: DIMS });
+    expect(store.pendingIncludes()).toEqual(['/a', '/work/sub']);
+    store.undoPendingInclude('/a');
+    store.undoPendingInclude('/work/sub');
+
+    expect(store.scopeEntries()).toEqual(before);
+    expect(store.pendingIncludes()).toEqual([]);
+  });
+
+  it('keeps a settled include when it is undone later', () => {
+    store.includePending('/a');
+    store.settlePendingInclude('/a');
+    expect(store.undoPendingInclude('/a')).toBe(0);
+
+    expect(store.pendingIncludes()).toEqual([]);
+    expect(store.scopeEntries()).toContainEqual({ path: '/a', kind: 'include' });
   });
 
   it('matches Windows paths with a backslash separator', () => {
