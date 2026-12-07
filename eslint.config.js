@@ -5,7 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['node_modules', 'out', 'dist', 'coverage'] },
+  { ignores: ['node_modules', 'out', 'dist', 'coverage', 'test-results', 'playwright-report'] },
   js.configs.recommended,
   // Type-aware rules catch unawaited IPC calls and file operations.
   {
@@ -20,7 +20,14 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/main/**', 'src/preload/**', 'src/workers/**', 'tests/**', '*.config.*'],
+    files: [
+      'src/main/**',
+      'src/preload/**',
+      'src/workers/**',
+      'tests/**',
+      'scripts/**',
+      '*.config.*',
+    ],
     languageOptions: { globals: globals.node },
   },
   {

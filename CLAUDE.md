@@ -19,6 +19,7 @@
 
 - `npm install` 후 Husky pre-commit 훅이 ESLint·Prettier(스테이징된 파일), 타입 검사, 프로세스 경계 검사를 실행한다. `--no-verify`로 건너뛰지 않는다.
 - PR을 만들기 전에 `npm run check`를 통과시킨다. GitHub Actions도 PR과 `main` push마다 같은 검사를 실행한다.
+- `npm run check`는 renderer 개발 서버를 띄워 Playwright 화면 테스트(`npm run test:ui`, `tests/ui/`)도 실행한다. 처음 한 번 `npx playwright install chromium`이 필요하다.
 - 검사 규칙을 끄거나 낮추지 않는다. 예외가 꼭 필요하면 해당 줄에만 이유와 함께 적용하고 사용자에게 알린다.
 
 ## 프로세스 경계
@@ -33,6 +34,7 @@
 - 시안의 `tokens.css`와 `finder.css`를 클래스 이름 그대로 옮긴 순수 CSS를 쓴다. Tailwind 같은 CSS 초기화 도구를 넣지 않는다.
 - 상태는 Zustand store에 둔다. preload로 들어오는 진행 이벤트는 store에 쓰고, 목록 전체를 다시 그리지 않고 바뀐 표시만 갱신한다.
 - 요소는 화면 계약의 접근성 이름(role과 name)을 그대로 쓴다. 화면 기준 비교 검사가 이 이름으로 요소를 찾는다.
+- 시안 화면 기준 비교는 `npm run visual`로 돌린다. renderer 개발 서버를 띄우고 `docs/prototypes/finder/visual`의 검사를 `TARGET_URL`로 실행한다. 실패한 상태의 기준·결과·차이 이미지는 그 폴더의 `test-results/`에 남는다.
 - 화면 문구에 "인덱싱"을 쓰지 않는다. "검색 대상에 포함", "검색 대상에서 제거", "검색 대상 새로 고침"으로 표현한다.
 
 ## 모델

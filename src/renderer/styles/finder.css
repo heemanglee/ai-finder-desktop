@@ -1,0 +1,220 @@
+/*
+ * Renderer styles ported from docs/prototypes/finder/finder.css with the same class names.
+ * Values come from tokens.css. Sections are added as each part of the screen is built.
+ *
+ * Differences from the prototype:
+ * - The prototype floats a rounded window over a gradient backdrop. Here the Electron
+ *   window is the whole app area, as in docs/prototypes/finder/visual/app-frame.css.
+ * - The traffic-light dots are not drawn. macOS draws its own buttons in that space.
+ *
+ * No CSS reset is used. SCREEN-CONTRACT.md lists the Chromium defaults the screen relies on.
+ */
+
+/* ---------- 기본 ---------- */
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--color-window-bg);
+  color: var(--color-text);
+  font: var(--font-size-body) / 1.35 var(--font-family-base);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  padding: 0;
+  cursor: default;
+}
+button:disabled {
+  opacity: 0.35;
+}
+:focus-visible {
+  outline: 3px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon .fill,
+.fill-icon {
+  fill: currentColor;
+  stroke: none;
+}
+.folder-tab {
+  fill: var(--color-folder-tab);
+  stroke: none;
+}
+.folder-body {
+  fill: var(--color-folder-body);
+  stroke: none;
+}
+.folder-highlight {
+  fill: var(--color-folder-highlight);
+  stroke: none;
+}
+
+/* ---------- 창: Electron 창 전체가 앱 영역이다 ---------- */
+.window {
+  position: relative;
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  background: var(--color-window-bg);
+  overflow: hidden;
+}
+
+/* ---------- 사이드바 ---------- */
+.sidebar {
+  width: var(--sidebar-width);
+  flex: none;
+  margin: var(--sidebar-inset) 0 var(--sidebar-inset) var(--sidebar-inset);
+  padding: 14px 10px;
+  background: var(--color-sidebar-bg);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-sidebar);
+  overflow: auto;
+}
+/* Keeps the space of the prototype's traffic-light row. The dots themselves are not drawn. */
+.traffic {
+  display: flex;
+  gap: 8px;
+  padding: 4px 6px 18px;
+}
+.traffic span {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---------- 툴바 ---------- */
+.content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.toolbar {
+  height: var(--toolbar-height);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px 0 16px;
+}
+.toolbar strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-bold);
+}
+.capsule {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--control-height);
+  padding: 0 3px;
+  background: var(--color-capsule-bg);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-capsule);
+}
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+}
+.icon-button:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.icon-button:active:not(:disabled) {
+  background: var(--color-pressed);
+}
+#toggle[aria-expanded='true'] {
+  background: var(--color-pressed);
+  color: var(--color-accent);
+}
+
+/* ---------- 본문 ---------- */
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-top: 1px solid var(--color-separator);
+}
+article {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 0;
+}
+
+/* ---------- 경로 막대 ---------- */
+.pathbar {
+  height: var(--pathbar-height);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px;
+  border-top: 1px solid var(--color-separator);
+  font-size: var(--font-size-small);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* ---------- 검색 패널 ---------- */
+aside {
+  position: relative;
+  width: var(--panel-width);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 14px 10px;
+  background: var(--color-panel-bg);
+  border-left: 1px solid var(--color-separator);
+}

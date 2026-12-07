@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type { AiFinderApi } from '../shared/api';
 
 declare global {
