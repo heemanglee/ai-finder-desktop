@@ -90,7 +90,8 @@ export class MockAssistant {
     setTimeout(() => {
       this.emit({ type: 'stage', requestId, stage: 'scope' });
       setTimeout(() => {
-        this.emit({ type: 'stage', requestId, stage: 'match' });
+        // Each file once, attached or below the folder, of any format. Folders are not counted.
+        this.emit({ type: 'stage', requestId, stage: 'match', candidateCount: candidates.length });
         const hits = this.search(candidates, question);
         setTimeout(() => {
           this.emit({ type: 'stage', requestId, stage: 'answer' });

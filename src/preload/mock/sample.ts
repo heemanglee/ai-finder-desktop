@@ -34,9 +34,12 @@ function specBody(): string {
 export interface Sample {
   tree: MockTree;
   /** Sidebar places by node id, so a renamed folder keeps its place. */
-  places: { section: SidebarPlace['section']; id: number }[];
+  places: { section: SidebarPlace['section']; role: SidebarPlace['role']; id: number }[];
   /** `ai-finder`, which the prototype starts in and has already included in the search scope. */
   includedId: number;
+  /** `ai-finder` as well: the prototype's first screen (`current = project`), kept for `01-browse.png`. */
+  startId: number;
+  homeId: number;
   trashId: number;
 }
 
@@ -111,13 +114,15 @@ export function createSample(): Sample {
   return {
     tree,
     places: [
-      { section: 'favorites', id: project },
-      { section: 'favorites', id: docs },
-      { section: 'favorites', id: desktop },
-      { section: 'locations', id: home },
-      { section: 'locations', id: trash },
+      { section: 'favorites', role: 'folder', id: project },
+      { section: 'favorites', role: 'folder', id: docs },
+      { section: 'favorites', role: 'folder', id: desktop },
+      { section: 'locations', role: 'home', id: home },
+      { section: 'locations', role: 'trash', id: trash },
     ],
     includedId: project,
+    startId: project,
+    homeId: home,
     trashId: trash,
   };
 }

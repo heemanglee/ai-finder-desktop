@@ -70,7 +70,12 @@ describe('mock preload assistant', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(events).toEqual([{ type: 'stage', requestId: started.requestId, stage: 'scope' }]);
     await vi.advanceTimersByTimeAsync(240);
-    expect(events.at(-1)).toEqual({ type: 'stage', requestId: started.requestId, stage: 'match' });
+    expect(events.at(-1)).toEqual({
+      type: 'stage',
+      requestId: started.requestId,
+      stage: 'match',
+      candidateCount: 9,
+    });
     await vi.advanceTimersByTimeAsync(240);
 
     expect(events.map((event) => event.type)).toEqual([
@@ -93,6 +98,29 @@ describe('mock preload assistant', () => {
     expect(events.find((event) => event.type === 'answer-delta')).toMatchObject({
       text: '‘AGENTS.md’에서 찾았어요. 문서에는 “이 파일이 있는 디렉토리를 프로젝트 작업 루트로 사용한다. 아래 경로는 모두 이 파일을 기준으로 한다.”라고 적혀 있어요 [1].',
     });
+  });
+
+  it('counts every file below the folder and the attached items once, of any format and without folders', async () => {
+    const { api, events } = setup();
+    const candidateCount = async (attachedPaths: string[]) => {
+      const { requestId } = value(
+        await api.assistant.ask({ rootPath: PROJECT, attachedPaths, question: '정리해줘' }),
+      );
+      await vi.advanceTimersByTimeAsync(480);
+      const match = events.find(
+        (event) =>
+          event.type === 'stage' && event.stage === 'match' && event.requestId === requestId,
+      );
+      return match?.type === 'stage' && match.stage === 'match' ? match.candidateCount : undefined;
+    };
+
+    // README.md, AGENTS.md, CLAUDE.md, desktop/README.md, the MVP spec, and the four prototype files.
+    expect(await candidateCount([])).toBe(9);
+    // Items already below the folder are not counted twice.
+    expect(await candidateCount([`${PROJECT}/README.md`, `${PROJECT}/docs`])).toBe(9);
+    // An attached folder outside adds its files at every depth: four documents and a photo.
+    expect(await candidateCount([TRAVEL])).toBe(14);
+    expect(await candidateCount([TRAVEL, `${TRAVEL}/여행 준비물.txt`])).toBe(14);
   });
 
   it('answers that nothing matched for a document outside the search scope', async () => {

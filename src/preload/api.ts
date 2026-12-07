@@ -32,6 +32,7 @@ export function createApi(ipc: IpcRendererLike): AiFinderApi {
   return {
     files: {
       sidebarPlaces: call(IPC.files.sidebarPlaces),
+      startFolder: call(IPC.files.startFolder),
       listFolder: call(IPC.files.listFolder),
       readText: call(IPC.files.readText),
       writeText: call(IPC.files.writeText),

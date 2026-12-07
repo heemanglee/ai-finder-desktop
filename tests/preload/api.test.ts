@@ -77,6 +77,15 @@ describe('createApi', () => {
     expect(invoked).toEqual([{ channel: 'searchScope:confirmJob', args: ['job-1'] }]);
   });
 
+  it('asks for the start folder without arguments on its own channel', async () => {
+    const { ipc, invoked } = fakeIpc();
+    const api = createApi(ipc);
+
+    await api.files.startFolder();
+
+    expect(invoked).toEqual([{ channel: 'files:startFolder', args: [] }]);
+  });
+
   it('asks for the included items without arguments', async () => {
     const { ipc, invoked } = fakeIpc();
     const api = createApi(ipc);
