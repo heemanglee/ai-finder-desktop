@@ -16,4 +16,10 @@ describe('ui store', () => {
     useUiStore.getState().togglePanel();
     expect(useUiStore.getState().panelOpen).toBe(false);
   });
+
+  it('starts in the list view and switches to the view a toolbar button picks', () => {
+    expect(useUiStore.getState().viewMode).toBe('list');
+    useUiStore.getState().setViewMode('columns');
+    expect(useUiStore.getState().viewMode).toBe('columns');
+  });
 });

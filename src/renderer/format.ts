@@ -46,11 +46,18 @@ export function sortEntries(entries: FileEntry[]): FileEntry[] {
   });
 }
 
-/** Each folder on the way to `path`, for the path bar. Accepts `/` and `\` separators. */
+/**
+ * Each folder on the way to `path`, for the path bar and ⌘↑. Accepts `/` and `\`
+ * separators. A Windows drive step opens the drive root (`C:\`): `C:` alone
+ * would mean the current folder on that drive.
+ */
 export function pathSteps(path: string): { name: string; path: string }[] {
   const separator = path.includes('\\') ? '\\' : '/';
   const parts = path.split(separator);
-  return parts.flatMap((name, index) =>
-    name ? [{ name, path: parts.slice(0, index + 1).join(separator) }] : [],
-  );
+  return parts.flatMap((name, index) => {
+    if (!name) return [];
+    const stepPath = parts.slice(0, index + 1).join(separator);
+    const driveRoot = index === 0 && separator === '\\' && name.endsWith(':');
+    return [{ name, path: driveRoot ? `${stepPath}\\` : stepPath }];
+  });
 }

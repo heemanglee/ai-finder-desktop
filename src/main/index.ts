@@ -1,9 +1,10 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain, utilityProcess } from 'electron';
+import { app, BrowserWindow, ipcMain, screen, utilityProcess } from 'electron';
 import { registerBrowseIpc } from './files/browse-ipc';
 import { IndexingWorker } from './indexing-worker';
 import { registerSearchScopeIpc } from './search-scope-ipc';
 import { createWindowOptions } from './window-options';
+import { registerFileOpsIpc } from './file-ops-ipc';
 
 // End-to-end tests point the app at a temporary data folder.
 const userDataDir = process.env.AIF_USER_DATA_DIR;
@@ -23,7 +24,11 @@ registerBrowseIpc(ipcMain, { platform: process.platform, getPath: (name) => app.
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
-    createWindowOptions(process.platform, join(import.meta.dirname, '../preload/index.cjs')),
+    createWindowOptions(
+      process.platform,
+      join(import.meta.dirname, '../preload/index.cjs'),
+      screen.getPrimaryDisplay().workAreaSize,
+    ),
   );
   window.once('ready-to-show', () => {
     window.show();
@@ -54,3 +59,5 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   indexingWorker.stop();
 });
+
+registerFileOpsIpc();

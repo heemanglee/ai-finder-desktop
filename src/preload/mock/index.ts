@@ -1,4 +1,4 @@
-import type { AiFinderApi } from '../../shared/api';
+import type { AiFinderApi, AppPlatform } from '../../shared/api';
 import type { ModelName, ModelStatus } from '../../shared/assistant';
 import type { Result } from '../../shared/result';
 import { MockAssistant } from './assistant';
@@ -21,6 +21,8 @@ export interface MockApiOptions {
   temporarilyUnavailable?: string[];
   /** Whether the models are installed. Defaults to `ready`. */
   models?: 'ready' | 'missing';
+  /** The OS the renderer sees. Defaults to `darwin`, the OS of the reference images. */
+  platform?: AppPlatform;
 }
 
 /**
@@ -67,6 +69,7 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
   const resolve = <T>(result: Result<T>) => Promise.resolve(result);
 
   return {
+    platform: options.platform ?? 'darwin',
     files: {
       sidebarPlaces: () =>
         resolve(
