@@ -45,3 +45,11 @@ export async function allowListing(path: string): Promise<void> {
     await chmod(path, 0o755);
   }
 }
+
+/**
+ * Sets Windows file attributes with `attrib`, such as `+h +s` for a system
+ * file like `desktop.ini`. Only for tests that run on Windows.
+ */
+export function setAttributes(path: string, ...flags: string[]): void {
+  execFileSync('attrib', [...flags, path]);
+}

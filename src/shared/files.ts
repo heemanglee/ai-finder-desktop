@@ -19,9 +19,12 @@ export interface FileEntry {
   /** ISO 8601 time of the last change. */
   modifiedAt: string;
   /**
-   * Whether the name starts with a dot. Only the name decides it, on both OSes.
-   * `listFolder` leaves hidden items out, so only a listing's `folder` can be
-   * hidden, such as the macOS trash `~/.Trash`.
+   * Whether the item is hidden by the list rule: its name starts with a dot
+   * (both OSes), or on Windows its hidden and system attributes are both on,
+   * such as `desktop.ini`. An item with only the hidden attribute is not
+   * hidden, and neither is one whose attributes cannot be read. `listFolder`
+   * leaves hidden items out, so only a listing's `folder` can be hidden, such
+   * as the macOS trash `~/.Trash`.
    */
   hidden: boolean;
 }

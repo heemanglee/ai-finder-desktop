@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
 import { mkdir, rename, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { SystemHiddenReader } from '../../../src/main/files/hidden';
 import { listFolder } from '../../../src/main/files/list-folder';
 import type { FolderListing } from '../../../src/shared/files';
 import type { Result } from '../../../src/shared/result';
-import { allowListing, denyListing, removeFolder, tempFolder } from './helpers';
+import { allowListing, denyListing, removeFolder, setAttributes, tempFolder } from './helpers';
 
 function listed(result: Result<FolderListing>): FolderListing {
   if (!result.ok)
@@ -147,6 +148,121 @@ describe('listFolder', () => {
     } finally {
       await allowListing(denied);
     }
+  });
+});
+
+describe('listFolder with the Windows attribute rule', () => {
+  let root: string;
+
+  beforeEach(async () => {
+    root = await tempFolder();
+    await writeFile(join(root, 'desktop.ini'), '');
+    await writeFile(join(root, 'notes.txt'), '');
+    await mkdir(join(root, 'AppData'));
+  });
+
+  afterEach(async () => {
+    await removeFolder(root);
+  });
+
+  it('leaves out the items a reader reports as hidden and system, reading the folder and its parent at once', async () => {
+    const calls: string[][] = [];
+    const reader: SystemHiddenReader = (folders) => {
+      calls.push([...folders]);
+      return Promise.resolve(
+        folders.map((folder) => new Set(folder === root ? ['desktop.ini'] : [])),
+      );
+    };
+
+    const listing = listed(await listFolder(root, reader));
+
+    expect(names(listing)).toEqual(['AppData', 'notes.txt']);
+    expect(listing.entries.every((entry) => !entry.hidden)).toBe(true);
+    expect(calls).toEqual([[root, dirname(root)]]);
+  });
+
+  it('marks the opened folder hidden when it is a system item of its parent, and still lists it', async () => {
+    const reader: SystemHiddenReader = (folders) =>
+      Promise.resolve(
+        folders.map((folder) => new Set(folder === dirname(root) ? [basename(root)] : [])),
+      );
+
+    const listing = listed(await listFolder(root, reader));
+
+    expect(listing.folder.hidden).toBe(true);
+    expect(names(listing)).toEqual(['AppData', 'desktop.ini', 'notes.txt']);
+  });
+
+  it('lists every item as a normal item when the attributes cannot be read', async () => {
+    const failing: SystemHiddenReader = () => Promise.reject(new Error('cmd did not start'));
+
+    const listing = listed(await listFolder(root, failing));
+
+    expect(names(listing)).toEqual(['AppData', 'desktop.ini', 'notes.txt']);
+    expect(listing.folder.hidden).toBe(false);
+  });
+
+  it('still reports a missing folder as not-found when the attributes cannot be read', async () => {
+    const gone = join(root, 'gone');
+    const failing: SystemHiddenReader = () => Promise.reject(new Error('cmd did not start'));
+
+    await expect(listFolder(gone, failing)).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'not-found', path: gone },
+    });
+  });
+});
+
+describe.runIf(process.platform === 'win32')('listFolder on Windows', () => {
+  let root: string;
+
+  beforeEach(async () => {
+    root = await tempFolder();
+  });
+
+  afterEach(async () => {
+    await removeFolder(root);
+  });
+
+  it('leaves out items with both the hidden and system attributes, and lists items with only the hidden attribute', async () => {
+    await writeFile(join(root, 'desktop.ini'), '');
+    await writeFile(join(root, '시스템 파일.txt'), '');
+    await mkdir(join(root, '$Recycle.Bin'));
+    await writeFile(join(root, 'hidden-only.txt'), '');
+    await mkdir(join(root, 'AppData'));
+    await writeFile(join(root, '보통 파일.txt'), '');
+    setAttributes(join(root, 'desktop.ini'), '+h', '+s');
+    setAttributes(join(root, '시스템 파일.txt'), '+h', '+s');
+    setAttributes(join(root, '$Recycle.Bin'), '+h', '+s');
+    setAttributes(join(root, 'hidden-only.txt'), '+h');
+    setAttributes(join(root, 'AppData'), '+h');
+
+    const listing = listed(await listFolder(root));
+
+    expect(names(listing)).toEqual(['AppData', 'hidden-only.txt', '보통 파일.txt'].sort());
+    expect(listing.entries.every((entry) => !entry.hidden)).toBe(true);
+  });
+
+  it('lists a hidden and system folder opened directly and marks it hidden', async () => {
+    const bin = join(root, '$Recycle.Bin');
+    await mkdir(bin);
+    await writeFile(join(bin, 'old.txt'), '');
+    setAttributes(bin, '+h', '+s');
+
+    const listing = listed(await listFolder(bin));
+
+    expect(listing.folder).toMatchObject({ name: '$Recycle.Bin', hidden: true });
+    expect(names(listing)).toEqual(['old.txt']);
+  });
+
+  it('applies the rule in a folder whose path has Korean letters and cmd syntax', async () => {
+    const tricky = join(root, '내 문서 %PATH% & (1)');
+    await mkdir(tricky);
+    await writeFile(join(tricky, 'desktop.ini'), '');
+    await writeFile(join(tricky, '메모.txt'), '');
+    setAttributes(join(tricky, 'desktop.ini'), '+h', '+s');
+
+    expect(names(listed(await listFolder(tricky)))).toEqual(['메모.txt']);
   });
 });
 

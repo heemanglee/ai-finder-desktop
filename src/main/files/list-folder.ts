@@ -1,24 +1,16 @@
 import { lstat, readdir, stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { FileEntry, FileId, FolderListing } from '../../shared/files';
 import type { Result } from '../../shared/result';
 import { fail, failFromError } from './errors';
-
-/**
- * Whether a name is hidden. The rule looks only at the name (a leading dot) on
- * both OSes and ignores the Windows hidden attribute, so the same folder lists
- * the same items everywhere.
- */
-function isHiddenName(name: string): boolean {
-  return name.startsWith('.');
-}
+import { type SystemHiddenReader, hiddenRules, readSystemHiddenNames } from './hidden';
 
 /**
  * Reads one item. The id comes from the item itself (`lstat`), so a symbolic
  * link keeps its own id. Kind, size, and time come from what the link points
  * to, so a link to a folder opens like a folder. A broken link is listed as a file.
  */
-async function entryAt(path: string, name: string): Promise<FileEntry> {
+async function entryAt(path: string, name: string, hidden: boolean): Promise<FileEntry> {
   const own = await lstat(path, { bigint: true });
   const target = own.isSymbolicLink() ? await stat(path, { bigint: true }).catch(() => own) : own;
   const kind = target.isDirectory() ? 'folder' : 'file';
@@ -30,7 +22,7 @@ async function entryAt(path: string, name: string): Promise<FileEntry> {
     kind,
     size: kind === 'folder' ? 0 : Number(target.size),
     modifiedAt: new Date(Number(target.mtimeMs)).toISOString(),
-    hidden: isHiddenName(name),
+    hidden,
   };
 }
 
@@ -40,36 +32,53 @@ function nameOf(path: string): string {
 }
 
 /**
- * Lists the items in a folder, without hidden items (names starting with a
- * dot). The folder itself may be hidden, such as the macOS trash `~/.Trash`.
+ * Lists the items in a folder, without hidden items: names starting with a dot,
+ * and on Windows items whose hidden and system attributes are both on (see
+ * `hidden.ts`). The folder itself may be hidden, such as the macOS trash
+ * `~/.Trash`, and still lists.
+ *
+ * The attributes of the folder's items and of the folder itself (in its
+ * parent) are read with one process, alongside `readdir`. When they cannot be
+ * read, only the name rule applies and the listing still succeeds.
  *
  * Errors: `not-found` when the folder is gone, `access-denied` when the OS
  * refuses to read it (on macOS, for example `~/.Trash` without Full Disk
  * Access), `invalid-input` for a relative path or a file, and
  * `temporarily-unavailable` for a drive that does not answer.
  */
-export async function listFolder(requested: string): Promise<Result<FolderListing>> {
+export async function listFolder(
+  requested: string,
+  readSystemHidden: SystemHiddenReader = readSystemHiddenNames,
+): Promise<Result<FolderListing>> {
   if (!isAbsolute(requested)) {
     return fail('invalid-input', `${requested} is not an absolute path.`, requested);
   }
   const path = resolve(requested);
 
+  // A drive or file system root has no parent and is never hidden.
+  const parent = dirname(path);
+  const hasParent = parent !== path;
+
   let folder: FileEntry;
   let names: string[];
   try {
-    folder = await entryAt(path, nameOf(path));
+    folder = await entryAt(path, nameOf(path), false);
     if (folder.kind !== 'folder') return fail('invalid-input', `${path} is not a folder.`, path);
-    names = await readdir(path);
+    const [all, [isHiddenInside, isHiddenInParent]] = await Promise.all([
+      readdir(path),
+      hiddenRules(hasParent ? [path, parent] : [path], readSystemHidden),
+    ]);
+    names = all.filter((name) => isHiddenInside?.(name) !== true);
+    folder.hidden = isHiddenInParent?.(folder.name) ?? false;
   } catch (error) {
     return failFromError(error, path);
   }
 
   const read = await Promise.all(
     names
-      .filter((name) => !isHiddenName(name))
       // An item that disappears or cannot be read between `readdir` and `lstat`
       // is left out, so one item does not fail the whole folder.
-      .map((name) => entryAt(join(path, name), name).catch(() => undefined)),
+      .map((name) => entryAt(join(path, name), name, false).catch(() => undefined)),
   );
   return {
     ok: true,
