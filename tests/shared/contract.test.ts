@@ -1,5 +1,8 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type { AiFinderApi } from '../../src/shared/api';
+import type { AnswerEvent, AnswerStage } from '../../src/shared/assistant';
+import type { PlaceRole, SidebarPlace } from '../../src/shared/files';
+import { IPC } from '../../src/shared/ipc-channels';
 import type { ApiErrorCode, Result } from '../../src/shared/result';
 import type {
   IncludedItem,
@@ -50,5 +53,32 @@ describe('preload API contract', () => {
     expectTypeOf<AiFinderApi['searchScope']['includedItems']>().toEqualTypeOf<
       () => Promise<Result<IncludedItem[]>>
     >();
+  });
+
+  it('tells sidebar places apart by role, not by name', () => {
+    expectTypeOf<PlaceRole>().toEqualTypeOf<'home' | 'trash' | 'folder'>();
+    expectTypeOf<SidebarPlace>().toEqualTypeOf<{
+      section: 'favorites' | 'locations';
+      name: string;
+      path: string;
+      role: PlaceRole;
+    }>();
+  });
+
+  it('sends the candidate count only with the match stage', () => {
+    expectTypeOf<AnswerStage>().toEqualTypeOf<'scope' | 'match' | 'answer'>();
+    expectTypeOf<Extract<AnswerEvent, { type: 'stage' }>>().toEqualTypeOf<
+      | { type: 'stage'; requestId: string; stage: 'scope' }
+      | { type: 'stage'; requestId: string; stage: 'match'; candidateCount: number }
+      | { type: 'stage'; requestId: string; stage: 'answer' }
+    >();
+    expectTypeOf<Extract<AnswerEvent, { type: 'stage' }>['stage']>().toEqualTypeOf<AnswerStage>();
+  });
+
+  it('asks main for the start folder on files:startFolder', () => {
+    expectTypeOf<AiFinderApi['files']['startFolder']>().toEqualTypeOf<
+      () => Promise<Result<string>>
+    >();
+    expectTypeOf(IPC.files.startFolder).toEqualTypeOf<'files:startFolder'>();
   });
 });

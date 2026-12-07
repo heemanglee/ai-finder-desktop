@@ -4,7 +4,7 @@ import type { Result } from '../../shared/result';
 import { MockAssistant } from './assistant';
 import { MockFiles } from './files';
 import { fail, ok } from './result';
-import { createSample } from './sample';
+import { createSample, type Sample } from './sample';
 import { MockSearchScope } from './search-scope';
 import type { MockNode } from './tree';
 
@@ -71,12 +71,13 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
       sidebarPlaces: () =>
         resolve(
           ok(
-            sample.places.flatMap(({ section, id }) => {
+            sample.places.flatMap(({ section, role, id }) => {
               const node = tree.get(id);
-              return node ? [{ section, name: node.name, path: tree.pathOf(id) }] : [];
+              return node ? [{ section, name: node.name, path: tree.pathOf(id), role }] : [];
             }),
           ),
         ),
+      startFolder: () => resolve(ok(startFolderOf(sample))),
       listFolder: (path) => resolve(files.listFolder(path)),
       readText: (path) => resolve(files.readText(path)),
       writeText: (file) => resolve(files.writeText(file)),
@@ -122,6 +123,15 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
       onStatus: (listener) => models.onStatus(listener),
     },
   };
+}
+
+/**
+ * `ai-finder`, followed by node so a rename keeps it. Once it has gone to the
+ * trash, the home folder, as main falls back to home for a folder that is gone.
+ */
+function startFolderOf({ tree, startId, homeId, trashId }: Sample): string {
+  const start = tree.get(startId);
+  return start && !tree.within(startId, trashId) ? tree.pathOf(startId) : tree.pathOf(homeId);
 }
 
 /** Model status. Installing finishes at once: the mock has nothing to download. */

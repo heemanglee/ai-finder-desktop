@@ -35,11 +35,25 @@ export interface Source {
 }
 
 /**
- * Events for one asked question. Sources arrive before the answer text, so the
- * cards can show while the answer is still being written.
+ * Events for one asked question. Stages arrive in the order `scope`, `match`,
+ * `answer`. Sources arrive before the answer text, so the cards can show while
+ * the answer is still being written. A failure while the scope is checked sends
+ * `failed` without `match`.
  */
 export type AnswerEvent =
-  | { type: 'stage'; requestId: string; stage: AnswerStage }
+  | { type: 'stage'; requestId: string; stage: 'scope' }
+  | {
+      type: 'stage';
+      requestId: string;
+      stage: 'match';
+      /**
+       * Files whose names are compared: every file below the conversation's
+       * folder and the attached items, of any format, each counted once.
+       * Folders are not counted. It is first known when the scope is checked.
+       */
+      candidateCount: number;
+    }
+  | { type: 'stage'; requestId: string; stage: 'answer' }
   | { type: 'sources'; requestId: string; sources: Source[] }
   | { type: 'answer-delta'; requestId: string; text: string }
   | { type: 'done'; requestId: string }

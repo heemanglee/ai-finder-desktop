@@ -21,6 +21,12 @@ export type Unsubscribe = () => void;
 export interface AiFinderApi {
   files: {
     sidebarPlaces(): Promise<Result<SidebarPlace[]>>;
+    /**
+     * The folder shown when the app opens. It always returns a path, and fails
+     * only with `internal`: a folder that cannot be read is reported by the
+     * `listFolder` call that follows.
+     */
+    startFolder(): Promise<Result<string>>;
     listFolder(path: string): Promise<Result<FolderListing>>;
     readText(path: string): Promise<Result<TextFile>>;
     /** Fails with `modified-on-disk` when the file changed on disk after `modifiedAt`. */

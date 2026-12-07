@@ -266,4 +266,21 @@ describe('mock preload search scope', () => {
     value(await api.searchScope.exclude(PROJECT));
     expect(value(await api.searchScope.includedItems())).toEqual([]);
   });
+
+  it('refuses to include the trash or an item in it as invalid-input', async () => {
+    const { api, events } = setup();
+    value(await api.files.trash([`${PROJECT}/CLAUDE.md`]));
+
+    for (const path of ['/휴지통', '/휴지통/CLAUDE.md']) {
+      expect(await api.searchScope.include(path)).toMatchObject({
+        ok: false,
+        error: { code: 'invalid-input', path },
+      });
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(events.filter((event) => event.type === 'scan-started')).toEqual([]);
+    expect(value(await api.searchScope.includedItems())).toEqual([
+      { path: PROJECT, excludedPaths: [] },
+    ]);
+  });
 });

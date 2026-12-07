@@ -6,16 +6,45 @@ import { value } from './helpers';
 const PROJECT = '/홈/ai-finder';
 
 describe('mock preload files', () => {
-  it('lists the sidebar places of the prototype', async () => {
+  it('lists the sidebar places of the prototype with their roles', async () => {
     const api = createMockApi();
 
     expect(value(await api.files.sidebarPlaces())).toEqual([
-      { section: 'favorites', name: 'ai-finder', path: '/홈/ai-finder' },
-      { section: 'favorites', name: 'docs', path: '/홈/ai-finder/docs' },
-      { section: 'favorites', name: 'desktop', path: '/홈/ai-finder/desktop' },
-      { section: 'locations', name: '홈', path: '/홈' },
-      { section: 'locations', name: '휴지통', path: '/휴지통' },
+      { section: 'favorites', name: 'ai-finder', path: '/홈/ai-finder', role: 'folder' },
+      { section: 'favorites', name: 'docs', path: '/홈/ai-finder/docs', role: 'folder' },
+      { section: 'favorites', name: 'desktop', path: '/홈/ai-finder/desktop', role: 'folder' },
+      { section: 'locations', name: '홈', path: '/홈', role: 'home' },
+      { section: 'locations', name: '휴지통', path: '/휴지통', role: 'trash' },
     ]);
+  });
+
+  it('keeps the role of a place when it is renamed, as the role does not come from the name', async () => {
+    const api = createMockApi();
+
+    value(await api.files.rename(`${PROJECT}/docs`, '문서'));
+
+    expect(value(await api.files.sidebarPlaces())[1]).toEqual({
+      section: 'favorites',
+      name: '문서',
+      path: `${PROJECT}/문서`,
+      role: 'folder',
+    });
+  });
+
+  it('starts in ai-finder, as the prototype first screen does', async () => {
+    const api = createMockApi();
+
+    expect(value(await api.files.startFolder())).toBe(PROJECT);
+  });
+
+  it('follows the start folder when it is renamed, and falls back to home once it is in the trash', async () => {
+    const api = createMockApi();
+
+    value(await api.files.rename(PROJECT, 'finder'));
+    expect(value(await api.files.startFolder())).toBe('/홈/finder');
+
+    value(await api.files.trash(['/홈/finder']));
+    expect(value(await api.files.startFolder())).toBe('/홈');
   });
 
   it('lists the folders and files of the prototype first screen with their sizes and dates', async () => {
