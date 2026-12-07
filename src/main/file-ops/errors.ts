@@ -54,3 +54,12 @@ export function failFromError(error: unknown, path: string): Result<never> {
   const message = error instanceof Error ? error.message : String(error);
   return fail(apiErrorCodeOf(error), message, path);
 }
+
+/**
+ * The error with `note` added to its message for the logs. The code stays, so
+ * the API error code is still the cause's.
+ */
+export function withNote(error: unknown, note: string): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  return Object.assign(new Error(`${message} ${note}`), { code: errorCode(error) });
+}

@@ -1,22 +1,25 @@
 import { constants, type BigIntStats } from 'node:fs';
 import {
   access,
+  chmod,
   copyFile,
   cp,
   lstat,
   mkdir,
+  open,
   readdir,
   readlink,
   realpath,
   rename,
   rm,
+  rmdir,
   symlink,
   utimes,
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { FileEntry, TransferRequest } from '../../shared/files';
 import type { Result } from '../../shared/result';
-import { errorCode, fail, failFromError, ok } from './errors';
+import { errorCode, fail, failFromError, ok, withNote } from './errors';
 import { readEntry } from './file-entry';
 import { copyName, nameProblem } from './names';
 
@@ -144,6 +147,8 @@ export class FileOps {
           try {
             await this.moveItem(source, target);
           } catch (error) {
+            // The copy is now the only whole version of the item, so the search scope learns of it.
+            if (error instanceof PartialMoveError) this.emit({ type: 'created', paths: [target] });
             return failFromError(error, source.path);
           }
           moves.push({ fromPath: source.path, toPath: target });
@@ -307,7 +312,9 @@ export class FileOps {
   /**
    * Moves with one OS rename, which keeps the FileId. Across drives the OS
    * cannot rename, so the item is copied and the original removed only after
-   * the copy is complete.
+   * the copy is complete. Once removing the original has started, the copy is
+   * never removed: a failure then leaves the whole item in the copy and part of
+   * it in the original, and fails with a `PartialMoveError`.
    */
   private async moveItem(source: Item, target: string): Promise<void> {
     try {
@@ -316,40 +323,126 @@ export class FileOps {
     } catch (error) {
       if (errorCode(error) !== 'EXDEV') throw error;
     }
+    // The original is removed from this folder at the end. Checking first
+    // fails before any copying when that is sure to fail.
+    await access(dirname(source.path), constants.W_OK);
     await createCopy(source, target);
     try {
-      await rm(source.path, { recursive: true });
+      await removeCopiedOriginal(source.path, target);
     } catch (error) {
-      // Keep one copy rather than two: the original could not be removed.
-      await rm(target, { recursive: true, force: true });
-      throw error;
+      throw new PartialMoveError(error, source.path, target);
     }
+  }
+}
+
+/**
+ * A move across drives that copied the whole item but could not remove all of
+ * the original. The copy is kept, so every file is in the copy and some are
+ * also still in the original. The code is the cause of the failed removal;
+ * `ENOTEMPTY` (an item appeared in the original during the move) is not a name
+ * conflict and becomes `internal`.
+ */
+class PartialMoveError extends Error {
+  readonly code: string | undefined;
+
+  constructor(cause: unknown, source: string, target: string) {
+    const noted = withNote(
+      cause,
+      `The complete copy at ${target} was kept; ${source} may be partly removed.`,
+    );
+    super(noted.message);
+    const code = errorCode(cause);
+    this.code = code === 'ENOTEMPTY' || code === 'EEXIST' ? undefined : code;
   }
 }
 
 /**
  * Copies `source` to `target`, which must not exist. The target is created
  * exclusively first, so an item that appears there in the meantime fails with
- * `EEXIST` and is never overwritten or removed. A copy that fails after that is
- * removed, so no half copy is left.
+ * `EEXIST` and is never overwritten or removed. A copy that fails after that,
+ * even halfway through one file, is removed, so no half copy is left. The
+ * error is always the copy's own, also when removing the half copy fails.
  */
 async function createCopy(source: Item, target: string): Promise<void> {
   const { stat } = source;
   if (stat.isDirectory()) await mkdir(target);
   else if (stat.isSymbolicLink()) await symlink(await readlink(source.path), target);
-  else await copyFile(source.path, target, constants.COPYFILE_EXCL);
+  else await (await open(target, 'wx')).close();
   try {
     if (stat.isDirectory()) {
       // `cp` refuses a destination folder that exists, so the children are
-      // copied into the folder made above one by one.
-      for (const child of await readdir(source.path))
+      // copied into the folder made above one by one, in name order.
+      for (const child of (await readdir(source.path)).sort())
         await cp(join(source.path, child), join(target, child), CP_OPTIONS);
+    } else if (!stat.isSymbolicLink()) {
+      // Fills the empty file made above, which is ours to overwrite.
+      await copyFile(source.path, target);
     }
     // A copy keeps the original's modification time, as Finder does.
     if (!stat.isSymbolicLink()) await utimes(target, stat.atime, stat.mtime);
   } catch (error) {
-    await rm(target, { recursive: true, force: true });
+    try {
+      await removeOwnCopy(target);
+    } catch (cleanup) {
+      throw withNote(
+        error,
+        `The half copy at ${target} could not be removed: ${cleanup instanceof Error ? cleanup.message : String(cleanup)}`,
+      );
+    }
     throw error;
+  }
+}
+
+/**
+ * Removes a half copy this service made. A copy keeps the modes of the
+ * original, so a read-only folder in it would stop the removal; write access
+ * is given back first, only inside the copy and never through a symbolic link.
+ */
+async function removeOwnCopy(target: string): Promise<void> {
+  try {
+    await allowRemoving(target);
+  } catch {
+    // `rm` below reports what is left.
+  }
+  await rm(target, { recursive: true, force: true });
+}
+
+async function allowRemoving(path: string): Promise<void> {
+  const stat = await lstat(path);
+  if (stat.isSymbolicLink()) return;
+  if (!stat.isDirectory()) {
+    // Clears the read-only attribute on Windows. Unix removes a file by its folder's mode.
+    await chmod(path, (stat.mode & 0o7777) | 0o200);
+    return;
+  }
+  await chmod(path, (stat.mode & 0o7777) | 0o700);
+  for (const child of await readdir(path)) await allowRemoving(join(path, child));
+}
+
+/**
+ * Removes the original of a finished cross-drive copy, going by what the copy
+ * holds: an item is removed only when the copy has it, and a folder only once
+ * it is empty. So every removed file is in the copy, and an item added to the
+ * original during the move stays, failing the removal of its folder.
+ */
+async function removeCopiedOriginal(original: string, copy: string): Promise<void> {
+  const stat = await lstat(copy);
+  if (stat.isDirectory()) {
+    for (const child of (await readdir(copy)).sort())
+      await removeCopiedOriginal(join(original, child), join(copy, child));
+    await unlessMissing(rmdir(original));
+  } else {
+    // `rm` clears a read-only file's attribute on Windows and removes a symbolic link itself.
+    await unlessMissing(rm(original));
+  }
+}
+
+/** Ignores an item already gone, for example removed by another app. */
+async function unlessMissing(removal: Promise<void>): Promise<void> {
+  try {
+    await removal;
+  } catch (error) {
+    if (errorCode(error) !== 'ENOENT') throw error;
   }
 }
 

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, utimesSyn
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type FileChange, FileOps, type FileOpsDeps } from '../../../src/main/file-ops/file-ops';
-import { canTestPermissions, errorOf, TempTree, value } from './helpers';
+import { canTestPermissions, errorOf, TempTree, tempDiskIgnoresCase, value } from './helpers';
 
 let tree: TempTree;
 let trashFolder: string;
@@ -45,6 +45,8 @@ afterEach(() => {
 });
 
 const permissionIt = it.skipIf(!canTestPermissions);
+/** `Report.txt` and `report.txt` name the same item only on a case-insensitive disk. */
+const ignoreCaseIt = it.skipIf(!tempDiskIgnoresCase);
 
 describe('FileOps.copy', () => {
   it('copies files and folders into another folder with their content and modification time', async () => {
@@ -170,6 +172,42 @@ describe('FileOps.copy', () => {
     expect(readdirSync(tree.path('b'))).toEqual([]);
     expect(changes).toEqual([]);
   });
+
+  permissionIt(
+    'removes a half copy holding a read-only folder and returns the original error',
+    async () => {
+      tree.file('a/docs/a-locked/b.txt');
+      tree.chmod(tree.path('a/docs/a-locked'), 0o555);
+      const secret = tree.file('a/docs/z-secret.txt');
+      tree.chmod(secret, 0o000);
+      tree.folder('b');
+
+      const denied = errorOf(
+        await makeOps().copy({ sources: [tree.path('a/docs')], destinationFolder: tree.path('b') }),
+      );
+
+      // The copy of a-locked keeps its read-only mode, yet the half copy is gone.
+      expect(readdirSync(tree.path('b'))).toEqual([]);
+      // The error is the unreadable file, not a failure to clean up.
+      expect(denied).toMatchObject({ code: 'access-denied', path: tree.path('a/docs') });
+      expect(denied.message).toContain('z-secret.txt');
+      expect(readFileSync(tree.path('a/docs/a-locked/b.txt'), 'utf8')).toBe(
+        'a/docs/a-locked/b.txt',
+      );
+    },
+  );
+
+  ignoreCaseIt('treats a name differing only in letter case as taken', async () => {
+    const report = tree.file('a/Report.txt', 'new');
+    tree.file('b/report.txt', 'existing');
+
+    const [entry] = value(
+      await makeOps().copy({ sources: [report], destinationFolder: tree.path('b') }),
+    );
+
+    expect(entry?.name).toBe('Report 복사본 1.txt');
+    expect(readFileSync(tree.path('b/report.txt'), 'utf8')).toBe('existing');
+  });
 });
 
 describe('FileOps.move', () => {
@@ -268,6 +306,52 @@ describe('FileOps.move', () => {
     expect(error).toMatchObject({ code: 'not-found', path: tree.path('a/gone.txt') });
   });
 
+  it('rejects a relative path as invalid input', async () => {
+    const report = tree.file('a/report.txt');
+    const destination = tree.folder('b');
+    const ops = makeOps();
+
+    expect(
+      errorOf(await ops.move({ sources: ['a/report.txt'], destinationFolder: destination })).code,
+    ).toBe('invalid-input');
+    expect(errorOf(await ops.move({ sources: [report], destinationFolder: 'b' })).code).toBe(
+      'invalid-input',
+    );
+    expect(existsSync(report)).toBe(true);
+  });
+
+  ignoreCaseIt('fails with already-exists for a name differing only in letter case', async () => {
+    const report = tree.file('a/Report.txt', 'mine');
+    tree.file('b/report.txt', 'theirs');
+
+    const error = errorOf(
+      await makeOps().move({ sources: [report], destinationFolder: tree.path('b') }),
+    );
+
+    expect(error.code).toBe('already-exists');
+    expect(readFileSync(report, 'utf8')).toBe('mine');
+    expect(readFileSync(tree.path('b/report.txt'), 'utf8')).toBe('theirs');
+  });
+
+  ignoreCaseIt(
+    'fails with already-exists when two sources differ only in letter case',
+    async () => {
+      const first = tree.file('a/Report.txt', 'first');
+      const second = tree.file('c/report.txt', 'second');
+      const destination = tree.folder('b');
+
+      const error = errorOf(
+        await makeOps().move({ sources: [first, second], destinationFolder: destination }),
+      );
+
+      expect(error.code).toBe('already-exists');
+      // The second never overwrites the first.
+      expect(readdirSync(destination)).toEqual(['Report.txt']);
+      expect(readFileSync(tree.path('b/Report.txt'), 'utf8')).toBe('first');
+      expect(readFileSync(second, 'utf8')).toBe('second');
+    },
+  );
+
   permissionIt('fails with access-denied when the source folder cannot be changed', async () => {
     const report = tree.file('locked/report.txt');
     tree.chmod(tree.path('locked'), 0o555);
@@ -360,6 +444,24 @@ describe('FileOps.rename', () => {
     expect(error).toMatchObject({ code: 'not-found', path: tree.path('a/gone.txt') });
   });
 
+  it('rejects a relative path as invalid input', async () => {
+    expect(errorOf(await makeOps().rename('a/report.txt', 'x.txt')).code).toBe('invalid-input');
+  });
+
+  ignoreCaseIt(
+    'fails with already-exists for another item whose name differs only in letter case',
+    async () => {
+      const report = tree.file('a/report.txt', 'mine');
+      tree.file('a/plan.txt', 'theirs');
+
+      const error = errorOf(await makeOps().rename(report, 'Plan.txt'));
+
+      expect(error.code).toBe('already-exists');
+      expect(readFileSync(report, 'utf8')).toBe('mine');
+      expect(readdirSync(tree.path('a')).sort()).toEqual(['plan.txt', 'report.txt']);
+    },
+  );
+
   permissionIt('fails with access-denied when the folder cannot be changed', async () => {
     const report = tree.file('locked/report.txt');
     tree.chmod(tree.path('locked'), 0o555);
@@ -417,6 +519,18 @@ describe('FileOps.createFolder', () => {
     expect(errorOf(await makeOps().createFolder(file, 'x')).code).toBe('invalid-input');
   });
 
+  it('rejects a relative path as invalid input', async () => {
+    expect(errorOf(await makeOps().createFolder('a', 'x')).code).toBe('invalid-input');
+  });
+
+  ignoreCaseIt('fails with already-exists for a name differing only in letter case', async () => {
+    const parent = tree.folder('a');
+    tree.folder('a/docs');
+
+    expect(errorOf(await makeOps().createFolder(parent, 'Docs')).code).toBe('already-exists');
+    expect(readdirSync(parent)).toEqual(['docs']);
+  });
+
   permissionIt('fails with access-denied when the parent cannot be written', async () => {
     const locked = tree.folder('locked');
     tree.chmod(locked, 0o555);
@@ -452,6 +566,13 @@ describe('FileOps.trash', () => {
     expect(error).toMatchObject({ code: 'not-found', path: tree.path('a/gone.txt') });
     expect(trashCalls).toEqual([]);
     expect(existsSync(report)).toBe(true);
+  });
+
+  it('rejects a relative path as invalid input and sends nothing to the trash', async () => {
+    const report = tree.file('a/report.txt');
+
+    expect(errorOf(await makeOps().trash([report, 'a/report.txt'])).code).toBe('invalid-input');
+    expect(trashCalls).toEqual([]);
   });
 
   it('fails with internal and keeps the item when the OS trash refuses for an unknown reason', async () => {
@@ -496,6 +617,11 @@ describe('FileOps.openWithDefaultApp', () => {
     const error = errorOf(await makeOps().openWithDefaultApp(tree.path('gone.pdf')));
 
     expect(error.code).toBe('not-found');
+    expect(opened).toEqual([]);
+  });
+
+  it('rejects a relative path as invalid input without asking the OS', async () => {
+    expect(errorOf(await makeOps().openWithDefaultApp('a/report.pdf')).code).toBe('invalid-input');
     expect(opened).toEqual([]);
   });
 

@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ApiError, Result } from '../../../src/shared/result';
@@ -10,6 +19,20 @@ import type { ApiError, Result } from '../../../src/shared/result';
  */
 export const canTestPermissions =
   process.platform !== 'win32' && (process.getuid ? process.getuid() !== 0 : true);
+
+/**
+ * Whether the disk of the temporary folder treats `Report.txt` and
+ * `report.txt` as one name, as macOS (APFS) and Windows (NTFS) do by default.
+ */
+export const tempDiskIgnoresCase = ((): boolean => {
+  const probe = mkdtempSync(join(tmpdir(), 'aif-case-'));
+  try {
+    writeFileSync(join(probe, 'probe'), '');
+    return existsSync(join(probe, 'PROBE'));
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
 
 export function value<T>(result: Result<T>): T {
   if (!result.ok) throw new Error(`Expected success, got ${JSON.stringify(result.error)}`);
@@ -24,7 +47,6 @@ export function errorOf(result: Result<unknown>): ApiError {
 /** A temporary folder for one test, with helpers to fill it and lock parts of it. */
 export class TempTree {
   readonly root = mkdtempSync(join(tmpdir(), 'aif-file-ops-'));
-  private readonly locked: string[] = [];
 
   path(...parts: string[]): string {
     return join(this.root, ...parts);
@@ -43,14 +65,24 @@ export class TempTree {
     return path;
   }
 
-  /** Sets the mode of a path and restores it before cleanup. */
+  /** Sets the mode of a path. Cleanup unlocks everything in the tree. */
   chmod(path: string, mode: number): void {
     chmodSync(path, mode);
-    this.locked.push(path);
   }
 
+  /**
+   * Removes the tree. Copies keep the mode of their original, so locked folders
+   * can also appear outside the paths a test locked; every one is unlocked first.
+   */
   remove(): void {
-    for (const path of this.locked.reverse()) chmodSync(path, 0o755);
+    unlock(this.root);
     rmSync(this.root, { recursive: true, force: true });
   }
+}
+
+function unlock(path: string): void {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) return;
+  chmodSync(path, stat.isDirectory() ? 0o755 : 0o644);
+  if (stat.isDirectory()) for (const child of readdirSync(path)) unlock(join(path, child));
 }
