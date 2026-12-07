@@ -1,20 +1,12 @@
 import type { SidebarPlace } from '../shared/files';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
+import { placeIcon } from './place-icon';
 import { useBrowserStore } from './store/browser-store';
 
 const SECTIONS: { section: SidebarPlace['section']; title: string }[] = [
   { section: 'favorites', title: '즐겨찾기' },
   { section: 'locations', title: '위치' },
 ];
-
-/**
- * Favorites use the folder outline. SidebarPlace has no kind, so locations are
- * told apart by name, as the prototype shows them (홈, 휴지통).
- */
-export function placeIcon(place: SidebarPlace): IconName {
-  if (place.section === 'favorites') return 'folder-line';
-  return place.name === '휴지통' ? 'trash' : 'house';
-}
 
 export function Sidebar() {
   const places = useBrowserStore((state) => state.places);

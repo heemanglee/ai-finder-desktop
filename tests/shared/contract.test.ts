@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { AiFinderApi } from '../../src/shared/api';
+import type { AiFinderApi, AppPlatform } from '../../src/shared/api';
 import type {
   AnswerEvent,
   AnswerStage,
@@ -91,6 +91,12 @@ describe('preload API contract', () => {
       () => Promise<Result<string>>
     >();
     expectTypeOf(IPC.files.startFolder).toEqualTypeOf<'files:startFolder'>();
+  });
+
+  it('exposes the OS as a fixed value without an IPC channel', () => {
+    expectTypeOf<AppPlatform>().toEqualTypeOf<'darwin' | 'win32'>();
+    expectTypeOf<AiFinderApi['platform']>().toEqualTypeOf<AppPlatform>();
+    expectTypeOf(IPC).not.toHaveProperty('platform');
   });
 
   it('marks saved sources as available or missing, and keeps live sources as they were', () => {

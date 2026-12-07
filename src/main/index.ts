@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, screen } from 'electron';
 import { registerBrowseIpc } from './files/browse-ipc';
 import { IndexingWorker } from './indexing-worker';
 import { createWindowOptions } from './window-options';
@@ -10,7 +10,11 @@ registerBrowseIpc(ipcMain, { platform: process.platform, getPath: (name) => app.
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
-    createWindowOptions(process.platform, join(import.meta.dirname, '../preload/index.cjs')),
+    createWindowOptions(
+      process.platform,
+      join(import.meta.dirname, '../preload/index.cjs'),
+      screen.getPrimaryDisplay().workAreaSize,
+    ),
   );
   window.once('ready-to-show', () => {
     window.show();

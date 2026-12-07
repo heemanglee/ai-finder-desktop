@@ -206,6 +206,36 @@ button:disabled {
   color: var(--color-accent);
 }
 
+.views .icon-button[aria-checked='true'] {
+  background: var(--color-pressed);
+  color: var(--color-text);
+}
+
+/*
+ * Windows draws its minimize, maximize, and close buttons over the right end of
+ * the toolbar (titleBarOverlay). The titlebar-area variables give the free width
+ * left of them. 138px, three 46px buttons, stands in where the variables are missing.
+ */
+.window[data-platform='win32'] .toolbar {
+  padding-right: calc(
+    14px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px))
+  );
+}
+
+/*
+ * Both systems drag the window by the empty toolbar and the empty space above the
+ * sidebar places. Double-clicking it maximizes or zooms, as the OS is set.
+ */
+.toolbar,
+.traffic {
+  -webkit-app-region: drag;
+}
+.toolbar button,
+.toolbar input,
+.sidebar button {
+  -webkit-app-region: no-drag;
+}
+
 /* ---------- 본문 ---------- */
 .body {
   flex: 1;
@@ -483,8 +513,18 @@ article {
   color: var(--color-text);
 }
 .pathbar button:last-child {
+  flex: none;
   color: var(--color-text);
   font-weight: var(--font-weight-medium);
+}
+/* When the path does not fit, the steps before the current folder shrink together with an ellipsis. */
+.pathbar button:not(:last-child) {
+  min-width: 0;
+}
+.pathbar button:not(:last-child) > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pathbar .sep {
   width: 10px;
