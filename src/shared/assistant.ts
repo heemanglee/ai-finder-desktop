@@ -67,12 +67,47 @@ export interface ConversationSummary {
   lastAskedAt: string;
 }
 
-export interface ConversationTurn {
+/**
+ * Whether a source file of a saved answer can still be found. It is checked by
+ * `FileId` each time a conversation is opened, so a moved file is `available`
+ * at its current path.
+ */
+export type SourceFileState = 'available' | 'missing';
+
+/**
+ * A source in a saved conversation. When the file is `available`, `path`,
+ * `name`, and `relativeFolder` are its current values. When it is `missing`,
+ * they are the values saved with the answer. The other fields are always the
+ * saved values.
+ */
+export interface ConversationSource extends Source {
+  fileState: SourceFileState;
+}
+
+/**
+ * A question and, once it has been answered, its answer. A question is saved
+ * as `incomplete` when it is asked, and becomes `answered` before `done` is
+ * sent. It stays `incomplete` if the answer fails or the app quits.
+ */
+export type ConversationTurn = AnsweredTurn | IncompleteTurn;
+
+/** The fields every turn has, answered or not. */
+interface AskedQuestion {
   question: string;
   askedAt: string;
   attachedNames: string[];
+}
+
+interface AnsweredTurn extends AskedQuestion {
+  status: 'answered';
+  /** The whole answer. An answer that found nothing is answered with no sources. */
   answer: string;
-  sources: Source[];
+  sources: ConversationSource[];
+}
+
+/** A question whose answer failed, or was not finished when the app quit. It has no answer text. */
+interface IncompleteTurn extends AskedQuestion {
+  status: 'incomplete';
 }
 
 export interface Conversation extends ConversationSummary {

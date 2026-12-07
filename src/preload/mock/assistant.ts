@@ -3,13 +3,23 @@ import type {
   AskRequest,
   AskStarted,
   Conversation,
+  ConversationSource,
   ConversationSummary,
   Source,
 } from '../../shared/assistant';
 import type { Result } from '../../shared/result';
 import { fail, ok } from './result';
 import type { MockSearchScope } from './search-scope';
-import { fileIdOf, type MockNode, type MockTree } from './tree';
+import { fileIdOf, type MockNode, type MockTree, nodeIdOf } from './tree';
+
+/** A turn as it is saved: sources keep the values sent with the answer. */
+type SavedTurn = { question: string; askedAt: string; attachedNames: string[] } & (
+  { status: 'answered'; answer: string; sources: Source[] } | { status: 'incomplete' }
+);
+
+interface SavedConversation extends ConversationSummary {
+  turns: SavedTurn[];
+}
 
 // The prototype's `searchFiles`, `answerFromSources`, `makeQuestions`, and `folderSummary`,
 // which stand in for search, answer generation, suggested questions, and the summary bar.
@@ -26,7 +36,7 @@ interface Hit {
 }
 
 export class MockAssistant {
-  private readonly conversationsById = new Map<string, Conversation>();
+  private readonly conversationsById = new Map<string, SavedConversation>();
   private requestCount = 0;
   private conversationCount = 0;
   private readonly listeners = new Set<(event: AnswerEvent) => void>();
@@ -34,6 +44,7 @@ export class MockAssistant {
   constructor(
     private readonly tree: MockTree,
     private readonly scope: MockSearchScope,
+    private readonly trashId: number,
     /** The prototype pauses 240 ms after each of the first two stages. */
     private readonly stageMs: number,
   ) {}
@@ -64,9 +75,10 @@ export class MockAssistant {
       attached.push(node);
     }
 
+    // Nothing is saved before this point, so a failed ask leaves the history as it was.
     const question = request.question.trim();
     const askedAt = new Date().toISOString();
-    const conversation: Conversation = existing ?? {
+    const conversation: SavedConversation = existing ?? {
       id: `conversation-${String(++this.conversationCount)}`,
       title: generatedTitle(question),
       rootPath,
@@ -74,15 +86,9 @@ export class MockAssistant {
       turns: [],
     };
     conversation.lastAskedAt = askedAt;
-    // The question is saved before it is answered, as the prototype does.
-    const turn = {
-      question,
-      askedAt,
-      attachedNames: attached.map((node) => node.name),
-      answer: '',
-      sources: [] as Source[],
-    };
-    conversation.turns.push(turn);
+    // The question is saved before it is answered. It stays incomplete unless the answer is done.
+    const asked = { question, askedAt, attachedNames: attached.map((node) => node.name) };
+    const turnIndex = conversation.turns.push({ ...asked, status: 'incomplete' }) - 1;
     this.conversationsById.set(conversation.id, conversation);
 
     const requestId = `request-${String(++this.requestCount)}`;
@@ -95,10 +101,12 @@ export class MockAssistant {
         const hits = this.search(candidates, question);
         setTimeout(() => {
           this.emit({ type: 'stage', requestId, stage: 'answer' });
-          turn.sources = hits.map((hit, index) => this.source(hit, index, root));
-          turn.answer = answerFromHits(hits);
-          this.emit({ type: 'sources', requestId, sources: turn.sources });
-          this.emit({ type: 'answer-delta', requestId, text: turn.answer });
+          const sources = hits.map((hit, index) => this.source(hit, index, rootPath));
+          const answer = answerFromHits(hits);
+          this.emit({ type: 'sources', requestId, sources });
+          this.emit({ type: 'answer-delta', requestId, text: answer });
+          // The answer and its sources are saved before `done`, so the history always has them then.
+          conversation.turns[turnIndex] = { ...asked, status: 'answered', answer, sources };
           this.emit({ type: 'done', requestId });
         }, this.stageMs);
       }, this.stageMs);
@@ -113,9 +121,43 @@ export class MockAssistant {
       .sort((a, b) => b.lastAskedAt.localeCompare(a.lastAskedAt));
   }
 
+  /**
+   * The saved conversation, with each source checked by FileId. Opening it does
+   * not change `lastAskedAt`, and the saved sources are not changed.
+   */
   conversation(id: string): Result<Conversation> {
-    const conversation = this.conversationsById.get(id);
-    return conversation ? ok(conversation) : fail('not-found', `No conversation ${id}.`);
+    const saved = this.conversationsById.get(id);
+    if (!saved) return fail('not-found', `No conversation ${id}.`);
+    return ok({
+      ...saved,
+      turns: saved.turns.map((turn) =>
+        turn.status === 'answered'
+          ? {
+              ...turn,
+              sources: turn.sources.map((source) => this.checkedSource(source, saved.rootPath)),
+            }
+          : turn,
+      ),
+    });
+  }
+
+  /**
+   * A file outside the trash is `available` at its current path. A file that is
+   * gone or in the trash is `missing` with the values saved with the answer.
+   */
+  private checkedSource(source: Source, rootPath: string): ConversationSource {
+    const nodeId = nodeIdOf(source.fileId);
+    const node = nodeId === undefined ? undefined : this.tree.get(nodeId);
+    if (!node || this.tree.within(node.id, this.trashId)) {
+      return { ...source, fileState: 'missing' };
+    }
+    return {
+      ...source,
+      path: this.tree.pathOf(node.id),
+      name: node.name,
+      relativeFolder: this.relativeFolder(node, rootPath),
+      fileState: 'available',
+    };
   }
 
   /** The prototype's `makeQuestions`, from the documents in the published index. */
@@ -216,14 +258,14 @@ export class MockAssistant {
       .sort((a, b) => Number(b.focused) - Number(a.focused) || b.score - a.score);
   }
 
-  private source(hit: Hit, index: number, root: MockNode): Source {
+  private source(hit: Hit, index: number, rootPath: string): Source {
     const showsText = hit.bodyHits.length > 0 || (hit.contextMatch && hit.body !== '');
     const source: Source = {
       number: index + 1,
       fileId: fileIdOf(hit.node.id),
       path: this.tree.pathOf(hit.node.id),
       name: hit.node.name,
-      relativeFolder: this.relativeFolder(hit.node, root),
+      relativeFolder: this.relativeFolder(hit.node, rootPath),
       matchedIn: hit.contextMatch ? 'attachment' : hit.bodyHits.length ? 'body' : 'name',
       matchedTerms: hit.contextMatch ? [] : hit.bodyHits.length ? hit.bodyHits : hit.nameHits,
       attached: hit.focused,
@@ -231,15 +273,19 @@ export class MockAssistant {
     return showsText ? { ...source, excerpt: hit.body } : source;
   }
 
-  /** The folder relative to the root, with `..` for attached items outside it. */
-  private relativeFolder(node: MockNode, root: MockNode): string[] {
-    const from = this.tree.ancestors(root.id);
-    const to = this.tree.ancestors(node.parent);
+  /**
+   * The node's folder relative to the conversation's root path, with `..` for
+   * items outside it. It compares paths, as the root folder itself may have
+   * been moved since the conversation started.
+   */
+  private relativeFolder(node: MockNode, rootPath: string): string[] {
+    const from = rootPath.split('/').filter(Boolean);
+    const to = this.tree.ancestors(node.parent).map((folder) => folder.name);
     let shared = 0;
-    while (shared < from.length && shared < to.length && from[shared]?.id === to[shared]?.id) {
+    while (shared < from.length && shared < to.length && from[shared] === to[shared]) {
       shared++;
     }
-    return [...from.slice(shared).map(() => '..'), ...to.slice(shared).map((n) => n.name)];
+    return [...from.slice(shared).map(() => '..'), ...to.slice(shared)];
   }
 
   private emit(event: AnswerEvent): void {

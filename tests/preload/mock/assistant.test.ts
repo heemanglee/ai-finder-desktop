@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockApi } from '../../../src/preload/mock';
-import type { AnswerEvent } from '../../../src/shared/assistant';
+import type { AnswerEvent, AskRequest, Conversation, Source } from '../../../src/shared/assistant';
+import type { Result } from '../../../src/shared/result';
 import { value } from './helpers';
 
 const PROJECT = '/홈/ai-finder';
@@ -11,6 +12,37 @@ function setup(options?: Parameters<typeof createMockApi>[0]) {
   const events: AnswerEvent[] = [];
   api.assistant.onEvent((event) => events.push(event));
   return { api, events };
+}
+
+type MockApi = ReturnType<typeof createMockApi>;
+
+/** Asks, lets the answer finish, and returns the sources sent with it. */
+async function askAndFinish(api: MockApi, events: AnswerEvent[], request: AskRequest) {
+  const started = value(await api.assistant.ask(request));
+  await vi.advanceTimersByTimeAsync(480);
+  const sent = events.find(
+    (event) => event.type === 'sources' && event.requestId === started.requestId,
+  );
+  if (sent?.type !== 'sources') throw new Error('No sources were sent.');
+  return { ...started, sources: sent.sources };
+}
+
+const AGENTS_QUESTION: AskRequest = {
+  rootPath: PROJECT,
+  attachedPaths: [],
+  question: 'AGENTS.md의 작업 지침은 뭐야?',
+};
+
+function sourceNamed(conversation: Conversation, name: string) {
+  const turn = conversation.turns[0];
+  if (turn?.status !== 'answered') throw new Error('The first turn is not answered.');
+  return turn.sources.find((source) => source.name === name);
+}
+
+function sentNamed(sources: Source[], name: string): Source {
+  const source = sources.find((item) => item.name === name);
+  if (!source) throw new Error(`No source named ${name}.`);
+  return source;
 }
 
 describe('mock preload assistant', () => {
@@ -228,5 +260,236 @@ describe('mock preload assistant', () => {
 
     const sources = events.find((event) => event.type === 'sources');
     expect(sources?.type === 'sources' && sources.sources[0]?.name).toBe('CLAUDE.md');
+  });
+
+  describe('conversation history', () => {
+    it('saves the question as incomplete when it is asked, and as answered with sources before done', async () => {
+      const { api, events } = setup();
+      // What a renderer would see if it opened the conversation on `done`.
+      const atDone: Promise<Result<Conversation>>[] = [];
+      api.assistant.onEvent((event) => {
+        if (event.type === 'done') atDone.push(api.assistant.conversation(started.conversationId));
+      });
+
+      const started = value(
+        await api.assistant.ask({ ...AGENTS_QUESTION, attachedPaths: [`${PROJECT}/README.md`] }),
+      );
+
+      const asked = value(await api.assistant.conversation(started.conversationId));
+      expect(asked.lastAskedAt).toBe('2026-12-06T01:00:00.000Z');
+      expect(asked.turns).toEqual([
+        {
+          question: 'AGENTS.md의 작업 지침은 뭐야?',
+          askedAt: '2026-12-06T01:00:00.000Z',
+          attachedNames: ['README.md'],
+          status: 'incomplete',
+        },
+      ]);
+
+      await vi.advanceTimersByTimeAsync(480);
+      const sent = events.find((event) => event.type === 'sources');
+      const answerText = events.find((event) => event.type === 'answer-delta');
+      if (sent?.type !== 'sources' || answerText?.type !== 'answer-delta') {
+        throw new Error('The answer was not sent.');
+      }
+      const answered = {
+        question: 'AGENTS.md의 작업 지침은 뭐야?',
+        askedAt: '2026-12-06T01:00:00.000Z',
+        attachedNames: ['README.md'],
+        status: 'answered',
+        answer: answerText.text,
+        sources: sent.sources.map((source) => ({ ...source, fileState: 'available' })),
+      };
+      expect(sent.sources.length).toBeGreaterThan(0);
+      // The conversation is already answered when `done` arrives.
+      expect((await Promise.all(atDone)).map((result) => value(result).turns)).toEqual([
+        [answered],
+      ]);
+      expect(value(await api.assistant.conversation(started.conversationId)).turns).toEqual([
+        answered,
+      ]);
+    });
+
+    it('saves an answer without sources as answered with no sources', async () => {
+      const { api, events } = setup();
+      const { conversationId } = await askAndFinish(api, events, {
+        rootPath: PROJECT,
+        attachedPaths: [],
+        question: '제주 숙소 체크인은 몇 시야?',
+      });
+
+      expect(value(await api.assistant.conversation(conversationId)).turns).toEqual([
+        expect.objectContaining({ status: 'answered', sources: [] }),
+      ]);
+    });
+
+    it('shows a renamed or moved source file at its current path as available', async () => {
+      const { api, events } = setup();
+      const { conversationId, sources } = await askAndFinish(api, events, AGENTS_QUESTION);
+      const saved = sentNamed(sources, 'AGENTS.md');
+
+      value(await api.files.rename(`${PROJECT}/AGENTS.md`, '작업 지침.md'));
+      value(
+        await api.files.move({
+          sources: [`${PROJECT}/작업 지침.md`],
+          destinationFolder: `${PROJECT}/docs`,
+        }),
+      );
+
+      const conversation = value(await api.assistant.conversation(conversationId));
+      expect(sourceNamed(conversation, '작업 지침.md')).toEqual({
+        ...saved,
+        path: `${PROJECT}/docs/작업 지침.md`,
+        name: '작업 지침.md',
+        relativeFolder: ['docs'],
+        fileState: 'available',
+      });
+    });
+
+    it('counts the folder from the conversation root for a source moved outside it', async () => {
+      const { api, events } = setup();
+      const { conversationId, sources } = await askAndFinish(api, events, AGENTS_QUESTION);
+      const saved = sentNamed(sources, 'AGENTS.md');
+
+      value(await api.files.move({ sources: [`${PROJECT}/AGENTS.md`], destinationFolder: TRAVEL }));
+
+      const conversation = value(await api.assistant.conversation(conversationId));
+      expect(sourceNamed(conversation, 'AGENTS.md')).toEqual({
+        ...saved,
+        path: `${TRAVEL}/AGENTS.md`,
+        relativeFolder: ['..', '여행'],
+        fileState: 'available',
+      });
+    });
+
+    it('shows a source file sent to the trash as missing with the values saved with the answer', async () => {
+      const { api, events } = setup();
+      const { conversationId, sources } = await askAndFinish(api, events, AGENTS_QUESTION);
+      const saved = sentNamed(sources, 'AGENTS.md');
+
+      value(await api.files.trash([`${PROJECT}/AGENTS.md`]));
+
+      const conversation = value(await api.assistant.conversation(conversationId));
+      expect(sourceNamed(conversation, 'AGENTS.md')).toEqual({ ...saved, fileState: 'missing' });
+    });
+
+    it('checks the source files again each time, without changing what was saved', async () => {
+      const { api, events } = setup();
+      const { conversationId, sources } = await askAndFinish(api, events, AGENTS_QUESTION);
+      const saved = sentNamed(sources, 'AGENTS.md');
+
+      value(await api.files.trash([`${PROJECT}/AGENTS.md`]));
+      expect(
+        sourceNamed(value(await api.assistant.conversation(conversationId)), 'AGENTS.md'),
+      ).toMatchObject({ fileState: 'missing' });
+      // Brought back from the trash, the file is found by its FileId again.
+      value(await api.files.move({ sources: ['/휴지통/AGENTS.md'], destinationFolder: PROJECT }));
+
+      expect(
+        sourceNamed(value(await api.assistant.conversation(conversationId)), 'AGENTS.md'),
+      ).toEqual({ ...saved, fileState: 'available' });
+    });
+
+    it('returns a copy, so changing it does not change the saved conversation', async () => {
+      const { api, events } = setup();
+      const { conversationId } = await askAndFinish(api, events, AGENTS_QUESTION);
+      const before = value(await api.assistant.conversation(conversationId));
+
+      const copy = value(await api.assistant.conversation(conversationId));
+      copy.title = '바뀐 제목';
+      copy.turns.pop();
+
+      expect(value(await api.assistant.conversation(conversationId))).toEqual(before);
+    });
+
+    it('keeps the list order when an answer finishes or a conversation is opened', async () => {
+      const { api, events } = setup();
+      const first = await askAndFinish(api, events, AGENTS_QUESTION);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const second = value(
+        await api.assistant.ask({ rootPath: TRAVEL, attachedPaths: [], question: '준비물' }),
+      );
+      const listed = value(await api.assistant.conversations());
+      expect(listed.map((summary) => summary.id)).toEqual([
+        second.conversationId,
+        first.conversationId,
+      ]);
+
+      await vi.advanceTimersByTimeAsync(480);
+      value(await api.assistant.conversation(first.conversationId));
+      await vi.advanceTimersByTimeAsync(60_000);
+      value(await api.assistant.conversation(first.conversationId));
+
+      expect(value(await api.assistant.conversations())).toEqual(listed);
+    });
+
+    it('moves a conversation to the top when a question is asked in it', async () => {
+      const { api, events } = setup();
+      const first = await askAndFinish(api, events, AGENTS_QUESTION);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const second = await askAndFinish(api, events, { ...AGENTS_QUESTION, rootPath: TRAVEL });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      value(
+        await api.assistant.ask({
+          ...AGENTS_QUESTION,
+          conversationId: first.conversationId,
+          question: '더 알려줘',
+        }),
+      );
+
+      expect(value(await api.assistant.conversations())).toMatchObject([
+        { id: first.conversationId, lastAskedAt: '2026-12-06T01:02:00.960Z' },
+        { id: second.conversationId },
+      ]);
+      expect(value(await api.assistant.conversation(first.conversationId)).turns).toMatchObject([
+        { status: 'answered' },
+        { question: '더 알려줘', status: 'incomplete' },
+      ]);
+    });
+
+    it('returns not-found for a conversation that does not exist, in conversation and ask', async () => {
+      const { api } = setup();
+
+      expect(await api.assistant.conversation('conversation-404')).toMatchObject({
+        ok: false,
+        error: { code: 'not-found' },
+      });
+      expect(
+        await api.assistant.ask({ ...AGENTS_QUESTION, conversationId: 'conversation-404' }),
+      ).toMatchObject({ ok: false, error: { code: 'not-found' } });
+      expect(value(await api.assistant.conversations())).toEqual([]);
+    });
+
+    it('saves nothing when ask fails', async () => {
+      const { api, events } = setup();
+      const missingItem = { ...AGENTS_QUESTION, attachedPaths: [`${PROJECT}/없는 파일.md`] };
+
+      expect((await api.assistant.ask(missingItem)).ok).toBe(false);
+      expect((await api.assistant.ask({ ...AGENTS_QUESTION, rootPath: '/홈/없는 폴더' })).ok).toBe(
+        false,
+      );
+      expect(value(await api.assistant.conversations())).toEqual([]);
+
+      const { conversationId } = await askAndFinish(api, events, AGENTS_QUESTION);
+      const before = value(await api.assistant.conversation(conversationId));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await api.assistant.ask({ ...missingItem, conversationId })).ok).toBe(false);
+
+      expect(value(await api.assistant.conversation(conversationId))).toEqual(before);
+      expect(value(await api.assistant.conversations())).toEqual([
+        expect.objectContaining({ id: conversationId, lastAskedAt: before.lastAskedAt }),
+      ]);
+    });
+
+    it('saves nothing when the models are not installed', async () => {
+      const { api } = setup({ models: 'missing' });
+
+      expect(await api.assistant.ask(AGENTS_QUESTION)).toMatchObject({
+        ok: false,
+        error: { code: 'model-not-installed' },
+      });
+      expect(value(await api.assistant.conversations())).toEqual([]);
+    });
   });
 });
