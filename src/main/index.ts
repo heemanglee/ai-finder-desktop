@@ -1,9 +1,12 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, screen } from 'electron';
+import { registerBrowseIpc } from './files/browse-ipc';
 import { IndexingWorker } from './indexing-worker';
 import { createWindowOptions } from './window-options';
 
 const indexingWorker = new IndexingWorker(join(import.meta.dirname, 'indexing-worker.js'));
+
+registerBrowseIpc(ipcMain, { platform: process.platform, getPath: (name) => app.getPath(name) });
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
