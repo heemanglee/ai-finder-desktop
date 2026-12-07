@@ -1,4 +1,4 @@
-import { copyFileSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IndexEvent } from '../../../src/shared/search-scope';
@@ -648,6 +648,199 @@ describe('documents that cannot be read right now', () => {
     failing.add(harness.path('a'));
     await refreshAndWait();
     expect(harness.found('문서')).toEqual([harness.path('a/doc.md')]);
+  });
+
+  /**
+   * A file system that fails the given operations on the given paths with a
+   * permission error, as after the user turns off Full Disk Access on macOS or
+   * an administrator changes a folder's permissions on Windows.
+   */
+  function deniedFileSystem(denied: {
+    read: Map<string, string>;
+    list: Map<string, string>;
+    check: Map<string, string>;
+  }): FileSystem {
+    const fail = (code: string, path: string) =>
+      Promise.reject(Object.assign(new Error(`${code}: permission denied, ${path}`), { code }));
+    return {
+      lstat: (path) => {
+        const code = denied.check.get(path);
+        return code ? fail(code, path) : nodeFileSystem.lstat(path);
+      },
+      readdir: (path) => {
+        const code = denied.list.get(path);
+        return code ? fail(code, path) : nodeFileSystem.readdir(path);
+      },
+      readFile: (path) => {
+        const code = denied.read.get(path);
+        return code ? fail(code, path) : nodeFileSystem.readFile(path);
+      },
+    };
+  }
+
+  /**
+   * Each case denies access to part of an included folder after its documents
+   * were published, then edits a document there. The published text stays and
+   * is reported as `access-denied` (MVP spec, "권한을 잃은 문서"); once access
+   * is back, the next refresh picks up the edit.
+   */
+  it.each([
+    {
+      what: 'reading a changed document fails with EACCES',
+      op: 'read',
+      at: 'docs/sub/report.md',
+      code: 'EACCES',
+    },
+    { what: 'listing its folder fails with EPERM', op: 'list', at: 'docs/sub', code: 'EPERM' },
+    {
+      what: 'checking the included folder itself fails with EPERM',
+      op: 'check',
+      at: 'docs',
+      code: 'EPERM',
+    },
+  ] as const)(
+    'keeps the published text of a document when $what, and reports access-denied',
+    async ({ op, at, code }) => {
+      const denied = {
+        read: new Map<string, string>(),
+        list: new Map<string, string>(),
+        check: new Map<string, string>(),
+      };
+      harness = new Harness({ fs: deniedFileSystem(denied) });
+      const report = harness.write('docs/sub/report.md', '권한 해제 전 분기 보고서');
+      const memo = harness.write('docs/memo.md', '다른 메모');
+      const docs = harness.path('docs');
+      await includeAndWait(docs);
+      const version = harness.store.indexVersion();
+
+      harness.write('docs/sub/report.md', '권한을 되돌린 뒤 고친 분기 보고서 본문');
+      denied[op].set(harness.path(at), code);
+      const { job, end } = await refreshAndWait();
+
+      expect(end.type).toBe('published');
+      const skipped = scanFinished(job.id)?.skipped.map((s) => [s.path, s.reason]);
+      // Only what the denied folder or file holds is reported; `memo.md` is
+      // outside `docs/sub`, so it is reported only when `docs` itself is denied.
+      expect(skipped?.sort()).toEqual(
+        (op === 'check'
+          ? [
+              [memo, 'access-denied'],
+              [report, 'access-denied'],
+            ]
+          : [[report, 'access-denied']]
+        ).sort(),
+      );
+      expect(scanFinished(job.id)).toMatchObject({ removed: 0 });
+      expect(harness.store.indexVersion()).toBe(version);
+      expect(harness.found('해제')).toEqual([report]);
+      expect(harness.found('되돌린')).toEqual([]);
+      expect(harness.found('메모')).toEqual([memo]);
+      expect(harness.store.scopeEntries()).toEqual([{ path: docs, kind: 'include' }]);
+
+      denied[op].clear();
+      const back = await refreshAndWait();
+      expect(back.end.type).toBe('published');
+      expect(scanFinished(back.job.id)?.skipped).toEqual([]);
+      expect(harness.found('되돌린')).toEqual([report]);
+      expect(harness.found('해제')).toEqual([]);
+      expect(harness.found('메모')).toEqual([memo]);
+    },
+  );
+
+  // Checks that a real permission error from the OS reaches the engine as
+  // access-denied. Windows has no chmod-style read bit, and root ignores it.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps a document the OS refuses to read and reports access-denied',
+    async () => {
+      harness = new Harness();
+      const report = harness.write('report.md', '권한 해제 전 보고서');
+      await includeAndWait(harness.root);
+
+      harness.write('report.md', '권한을 되돌린 뒤 고친 보고서 본문');
+      chmodSync(report, 0o000);
+      try {
+        const { job } = await refreshAndWait();
+        expect(scanFinished(job.id)?.skipped).toEqual([
+          expect.objectContaining({ path: report, reason: 'access-denied' }),
+        ]);
+        expect(harness.found('해제')).toEqual([report]);
+      } finally {
+        chmodSync(report, 0o644);
+      }
+
+      await refreshAndWait();
+      expect(harness.found('되돌린')).toEqual([report]);
+    },
+  );
+});
+
+describe('a new item that passed the confirmation step', () => {
+  /**
+   * Once the user confirms, the item is part of the search scope. A job that
+   * then fails or is cancelled keeps it there, keeps the previous version, and
+   * the next refresh processes it without asking again (MVP spec, "큰 폴더
+   * 확인").
+   */
+  it.each([
+    {
+      what: 'the model is missing',
+      end: 'failed',
+      stop: () => {
+        const spy = vi
+          .spyOn(harness.embedder, 'embed')
+          .mockRejectedValue(new Error('model-not-installed'));
+        return () => {
+          spy.mockRestore();
+        };
+      },
+    },
+    {
+      what: 'the job is cancelled while processing',
+      end: 'cancelled',
+      stop: () => {
+        let stopping = true;
+        harness.on((event) => {
+          if (stopping && event.type === 'document-started') harness.engine.cancel(event.jobId);
+        });
+        return () => {
+          stopping = false;
+        };
+      },
+    },
+  ] as const)('stays in the search scope when $what', async ({ end, stop }) => {
+    harness = new Harness({ confirmationThreshold: 1 });
+    harness.write('old/a.md', '예전부터 있던 문서');
+    const old = harness.path('old');
+    await includeAndWait(old);
+    const version = harness.store.indexVersion();
+    harness.write('new/a.md', '새 폴더 첫 문서');
+    harness.write('new/b.md', '새 폴더 둘째 문서');
+    const added = harness.path('new');
+
+    const resume = stop();
+    const job = await harness.engine.include(added);
+    await harness.next('confirmation-required', job.id);
+    harness.engine.confirm(job.id);
+
+    expect(await harness.settled(job.id)).toMatchObject({ type: end });
+    const scope = [
+      { path: added, kind: 'include' },
+      { path: old, kind: 'include' },
+    ];
+    expect(harness.store.scopeEntries()).toEqual(scope);
+    expect(harness.store.pendingIncludes()).toEqual([]);
+    expect(harness.store.indexVersion()).toBe(version);
+    expect(harness.store.counts().staged).toBe(0);
+    expect(harness.found('문서')).toEqual([harness.path('old/a.md')]);
+
+    // It stays after a restart, and the next refresh processes it without asking.
+    harness.restart();
+    expect(harness.store.scopeEntries()).toEqual(scope);
+    resume();
+    const next = await refreshAndWait();
+    expect(next.end.type).toBe('published');
+    expect(types(harness.eventsOf(next.job.id))).not.toContain('confirmation-required');
+    expect(harness.found('새 폴더')).toEqual([harness.path('new/a.md'), harness.path('new/b.md')]);
   });
 });
 
