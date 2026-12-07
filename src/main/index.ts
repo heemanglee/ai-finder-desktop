@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { app, BrowserWindow } from 'electron';
 import { IndexingWorker } from './indexing-worker';
 import { createWindowOptions } from './window-options';
+import { registerFileOpsIpc } from './file-ops-ipc';
 
 const indexingWorker = new IndexingWorker(join(import.meta.dirname, 'indexing-worker.js'));
 
@@ -39,3 +40,5 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   indexingWorker.stop();
 });
+
+registerFileOpsIpc();
