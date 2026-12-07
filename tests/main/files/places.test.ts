@@ -1,5 +1,5 @@
 import { chmod, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   type OsFolder,
@@ -67,7 +67,13 @@ describe('sidebarPlaces', () => {
           path: join(root, OS_FOLDERS.downloads),
         },
         { section: 'locations', name: '홈', role: 'home', path: join(root, 'home') },
-        { section: 'locations', name: '휴지통', role: 'trash', path: join(root, 'home', '.Trash') },
+        {
+          section: 'locations',
+          name: '휴지통',
+          role: 'trash',
+          // macOS paths use slashes. On a Windows test runner the home folder has backslashes.
+          path: posix.join(join(root, 'home'), '.Trash'),
+        },
       ],
     });
   });
