@@ -1,4 +1,4 @@
-import { constants, type BigIntStats } from 'node:fs';
+import { constants, type BigIntStats, type Stats } from 'node:fs';
 import {
   access,
   chmod,
@@ -19,7 +19,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { FileEntry, TransferRequest } from '../../shared/files';
 import type { Result } from '../../shared/result';
-import { errorCode, fail, failFromError, ok, withNote } from './errors';
+import { apiErrorCodeOf, errorCode, fail, failFromError, ok, withNote } from './errors';
 import { readEntry } from './file-entry';
 import { copyName, nameProblem } from './names';
 
@@ -312,9 +312,10 @@ export class FileOps {
   /**
    * Moves with one OS rename, which keeps the FileId. Across drives the OS
    * cannot rename, so the item is copied and the original removed only after
-   * the copy is complete. Once removing the original has started, the copy is
-   * never removed: a failure then leaves the whole item in the copy and part of
-   * it in the original, and fails with a `PartialMoveError`.
+   * the copy is complete, and only the parts that still match the copy. Once
+   * removing the original has started, the copy is never removed: a failure,
+   * or a part another app changed meanwhile, leaves the whole item in the copy
+   * and the rest in the original, and fails with a `PartialMoveError`.
    */
   private async moveItem(source: Item, target: string): Promise<void> {
     try {
@@ -336,11 +337,12 @@ export class FileOps {
 }
 
 /**
- * A move across drives that copied the whole item but could not remove all of
- * the original. The copy is kept, so every file is in the copy and some are
- * also still in the original. The code is the cause of the failed removal;
- * `ENOTEMPTY` (an item appeared in the original during the move) is not a name
- * conflict and becomes `internal`.
+ * A move across drives that copied the whole item but did not remove all of
+ * the original. The copy is kept, so every file is in the copy, and what was
+ * not removed is also still in the original. The code is the cause of the
+ * failed removal when that is a denied access or an unreachable drive.
+ * Anything else becomes `internal`: the source is there and no name is taken,
+ * so `not-found` or `already-exists` would point the user the wrong way.
  */
 class PartialMoveError extends Error {
   readonly code: string | undefined;
@@ -348,11 +350,24 @@ class PartialMoveError extends Error {
   constructor(cause: unknown, source: string, target: string) {
     const noted = withNote(
       cause,
-      `The complete copy at ${target} was kept; ${source} may be partly removed.`,
+      `The complete copy at ${target} was kept, and what was not removed is still at ${source}, so both are on disk.`,
     );
     super(noted.message);
-    const code = errorCode(cause);
-    this.code = code === 'ENOTEMPTY' || code === 'EEXIST' ? undefined : code;
+    const code = apiErrorCodeOf(cause);
+    this.code = code === 'not-found' || code === 'already-exists' ? undefined : errorCode(cause);
+  }
+}
+
+/**
+ * Items of the original that differ from the copy, because another app changed
+ * or added them during the move. They are kept in the original. It has no
+ * code, so the move fails with `internal`.
+ */
+class OriginalChangedError extends Error {
+  constructor(paths: string[]) {
+    const shown = paths.slice(0, 3).join(', ');
+    const more = paths.length > 3 ? ` and ${String(paths.length - 3)} more` : '';
+    super(`${shown}${more} changed during the move and stayed in the original.`);
   }
 }
 
@@ -420,21 +435,91 @@ async function allowRemoving(path: string): Promise<void> {
 }
 
 /**
+ * How far apart the modification times of an original file and its copy may
+ * be for the two to count as the same file. A copy takes the original's time,
+ * but the destination may keep times in coarser steps: FAT keeps them in
+ * 2-second steps and may round up or down, so a copy can be up to 2 seconds
+ * off. A file changed during the move gets the time of that change, which is
+ * normally further away, and a changed size is caught on its own.
+ */
+const SAME_TIME_TOLERANCE_MS = 2000;
+
+/**
  * Removes the original of a finished cross-drive copy, going by what the copy
- * holds: an item is removed only when the copy has it, and a folder only once
- * it is empty. So every removed file is in the copy, and an item added to the
- * original during the move stays, failing the removal of its folder.
+ * holds. An item is removed only while it still matches its copy: a file of
+ * the same size and modification time, a link to the same target, or a real
+ * folder, never a link to one, which is walked and removed once empty. An item
+ * that differs, or a folder that gained an item, is kept and the walk goes on,
+ * so the original ends up holding only what changed. Then it fails with
+ * `OriginalChangedError`. Any other error stops the walk at once.
  */
 async function removeCopiedOriginal(original: string, copy: string): Promise<void> {
-  const stat = await lstat(copy);
-  if (stat.isDirectory()) {
-    for (const child of (await readdir(copy)).sort())
-      await removeCopiedOriginal(join(original, child), join(copy, child));
-    await unlessMissing(rmdir(original));
-  } else {
+  const changed: string[] = [];
+  await removeIfCopied(original, copy, changed);
+  if (changed.length) throw new OriginalChangedError(changed);
+}
+
+/** Removes `original` if it matches `copy`, and tells whether it is gone. Adds kept items to `changed`. */
+async function removeIfCopied(original: string, copy: string, changed: string[]): Promise<boolean> {
+  const copied = await lstat(copy);
+  let current: Stats;
+  try {
+    current = await lstat(original);
+  } catch (error) {
+    // Already gone, for example removed by another app.
+    if (errorCode(error) === 'ENOENT') return true;
+    throw error;
+  }
+  if (!(await matchesCopy(original, current, copy, copied))) {
+    changed.push(original);
+    return false;
+  }
+  if (!copied.isDirectory()) {
     // `rm` clears a read-only file's attribute on Windows and removes a symbolic link itself.
     await unlessMissing(rm(original));
+    return true;
   }
+  let emptied = true;
+  for (const child of (await readdir(copy)).sort())
+    if (!(await removeIfCopied(join(original, child), join(copy, child), changed))) emptied = false;
+  if (!emptied) return false;
+  try {
+    await rmdir(original);
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === 'ENOENT') return true;
+    if (code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+    // An item was added to the original during the move.
+    changed.push(original);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Whether the original item is still what was copied. `lstat` never follows a
+ * link, so a folder that became a link (to a place outside the move) differs
+ * from its copy and is never walked into.
+ */
+async function matchesCopy(
+  original: string,
+  current: Stats,
+  copy: string,
+  copied: Stats,
+): Promise<boolean> {
+  if (kindOf(current) !== kindOf(copied)) return false;
+  if (copied.isDirectory()) return true;
+  if (copied.isSymbolicLink()) return (await readlink(original)) === (await readlink(copy));
+  return (
+    current.size === copied.size &&
+    Math.abs(current.mtimeMs - copied.mtimeMs) <= SAME_TIME_TOLERANCE_MS
+  );
+}
+
+function kindOf(stat: Stats): 'folder' | 'link' | 'file' | 'other' {
+  if (stat.isDirectory()) return 'folder';
+  if (stat.isSymbolicLink()) return 'link';
+  return stat.isFile() ? 'file' : 'other';
 }
 
 /** Ignores an item already gone, for example removed by another app. */
