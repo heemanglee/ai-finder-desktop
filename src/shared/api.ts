@@ -9,7 +9,7 @@ import type {
 } from './assistant';
 import type { FileEntry, FolderListing, SidebarPlace, TextFile, TransferRequest } from './files';
 import type { Result } from './result';
-import type { IndexEvent, IndexJob, ItemSearchState } from './search-scope';
+import type { IncludedItem, IndexEvent, IndexJob, ItemSearchState } from './search-scope';
 
 /** Stops listening to an event. */
 export type Unsubscribe = () => void;
@@ -23,7 +23,7 @@ export interface AiFinderApi {
     sidebarPlaces(): Promise<Result<SidebarPlace[]>>;
     listFolder(path: string): Promise<Result<FolderListing>>;
     readText(path: string): Promise<Result<TextFile>>;
-    /** Fails with `already-exists` when the file changed on disk after `modifiedAt`. */
+    /** Fails with `modified-on-disk` when the file changed on disk after `modifiedAt`. */
     writeText(file: TextFile): Promise<Result<FileEntry>>;
     copy(request: TransferRequest): Promise<Result<FileEntry[]>>;
     move(request: TransferRequest): Promise<Result<FileEntry[]>>;
@@ -40,9 +40,24 @@ export interface AiFinderApi {
     exclude(path: string): Promise<Result<null>>;
     /** Rechecks the whole search scope and processes only changed documents. */
     refresh(): Promise<Result<IndexJob>>;
+    /**
+     * Cancels the job. Cancelling a job in `awaiting-confirmation` also removes
+     * the items it newly added from the search scope.
+     */
     cancelJob(jobId: string): Promise<Result<null>>;
+    /**
+     * Starts processing a job in `awaiting-confirmation`, which then becomes
+     * `running`. Fails with `not-found` when there is no such job, and with
+     * `cancelled` when it was cancelled or is not awaiting confirmation.
+     */
+    confirmJob(jobId: string): Promise<Result<IndexJob>>;
     /** Recent jobs, newest first. */
     jobs(): Promise<Result<IndexJob[]>>;
+    /**
+     * The items included in the search scope. The renderer reloads the list
+     * after `include` and `exclude` finish.
+     */
+    includedItems(): Promise<Result<IncludedItem[]>>;
     /** The state shown next to each name, for the given paths. */
     itemStates(paths: string[]): Promise<Result<Record<string, ItemSearchState>>>;
     onEvent(listener: (event: IndexEvent) => void): Unsubscribe;
