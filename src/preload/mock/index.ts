@@ -45,7 +45,7 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
     new Set(options.temporarilyUnavailable),
   );
   const files = new MockFiles(tree, scope, sample.trashId);
-  const assistant = new MockAssistant(tree, scope, options.stageMs ?? 240);
+  const assistant = new MockAssistant(tree, scope, sample.trashId, options.stageMs ?? 240);
   const models = createModels(options.models ?? 'ready');
 
   const folderAt = <T>(path: string, read: (folder: MockNode) => T): Result<T> => {
