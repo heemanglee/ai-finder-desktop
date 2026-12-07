@@ -1,0 +1,116 @@
+/*
+ * Design tokens for the renderer (light mode).
+ * Copied from docs/prototypes/finder/tokens.css. Tokens marked "시안 전용" there
+ * (window size, window shadow, backdrop) and the traffic-light colors are left out,
+ * because the Electron window is the whole app area and macOS draws its own buttons.
+ * Component CSS uses these variables instead of color, radius, shadow, or font literals.
+ */
+:root {
+  /* 글꼴 */
+  --font-family-base:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Apple SD Gothic Neo', 'Segoe UI', sans-serif;
+  --font-size-caption: 11px; /* 사이드바 섹션 제목, 열 머리, 상태 문구 */
+  --font-size-small: 12px; /* 보조 문구, 경로 막대, 칩 */
+  --font-size-body: 13px; /* 기본 본문, 목록 행 */
+  --font-size-title: 15px; /* 툴바 현재 폴더 이름 */
+  --font-size-heading: 17px; /* 패널 인사말, 갤러리 미리보기 이름 */
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* 레이아웃 */
+  --sidebar-width: 200px;
+  --sidebar-inset: 8px; /* 떠 있는 사이드바와 창 가장자리 사이 */
+  --toolbar-height: 52px;
+  --pathbar-height: 28px;
+  --panel-width: 340px;
+  --row-height: 24px;
+  --tree-indent: 16px;
+  --column-width: 220px;
+  --icon-tile: 112px;
+  --control-height: 30px; /* 툴바 캡슐 높이 */
+  --doc-window-width: 640px; /* 편집 창·훑어보기: 내용 길이와 관계없이 고정 */
+  --doc-window-height: 480px;
+
+  /* 반지름 */
+  --radius-small: 4px; /* 목록 행 선택, 체크 표시 */
+  --radius-control: 6px; /* 사이드바 항목, 캡슐 안 버튼 */
+  --radius-menu: 8px; /* 우클릭 메뉴, 요약 바 */
+  --radius-card: 10px; /* 근거 카드, 아이콘 보기 선택 */
+  --radius-panel: 12px; /* 사이드바, 대화상자, 창 */
+  --radius-bubble: 16px; /* 말풍선 */
+  --radius-composer: 18px; /* 질문 입력 상자 */
+  --radius-pill: 999px; /* 캡슐, 칩, 전송 버튼 */
+
+  /* 그림자 */
+  --shadow-sidebar: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-capsule: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow-menu: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 10px 30px rgba(0, 0, 0, 0.18);
+  --shadow-dialog: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 22px 60px rgba(0, 0, 0, 0.28);
+  --shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-composer: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06);
+
+  /* 면 */
+  --color-window-bg: #ffffff;
+  --color-sidebar-bg: #f2f2f5;
+  --color-panel-bg: #fbfbfd;
+  --color-row-alt: #f5f5f7;
+  --color-hover: rgba(0, 0, 0, 0.05);
+  --color-pressed: rgba(0, 0, 0, 0.09);
+  --color-sidebar-selected: rgba(0, 0, 0, 0.08);
+  --color-selection: #0064e1; /* 목록·계층 보기에서 포커스 있는 선택 */
+  --color-selection-inactive: #dcdce1; /* 계층 보기에서 지나온 폴더 */
+  --color-selection-soft: #e3edfb; /* 아이콘·갤러리 보기 선택 배경 */
+  --color-capsule-bg: #ffffff;
+  --color-menu-bg: rgba(248, 248, 250, 0.97);
+  --color-dialog-backdrop: rgba(20, 24, 36, 0.28);
+  --color-summary-bg: #f4f2fd;
+  --color-user-bubble: #007aff;
+  --color-assistant-badge-bg: linear-gradient(135deg, #8b5cf6, #3b82f6);
+  --color-chip-bg: #ffffff;
+  --color-chip-hover: #f0f0f5;
+  --color-cite-bg: #e5efff;
+  --color-quote-bg: #f5f5f7;
+  --color-drop-bg: rgba(0, 122, 255, 0.07);
+  --color-attachment-bg: #eef4ff;
+
+  /* 글자 */
+  --color-text: #1d1d1f;
+  --color-text-secondary: #6e6e73;
+  --color-text-tertiary: #8e8e93;
+  --color-text-on-accent: #ffffff;
+  --color-text-summary: #4b3f7a;
+  --color-text-cite: #0064e1;
+
+  /* 강조 */
+  --color-accent: #007aff;
+  --color-accent-pressed: #0062cc;
+  --color-focus-ring: rgba(0, 122, 255, 0.5);
+  --color-index-mark: #8b5cf6;
+  --color-success: #34c759;
+  --color-warning: #ff9500; /* 인덱싱하지 못한 파일 */
+  --color-disclosure: #8e8e93;
+
+  /* 경계선 */
+  --color-separator: #e5e5ea;
+  --color-separator-strong: #d1d1d6;
+  --color-chip-border: #dcdce2;
+  --color-attachment-border: #c9dcff;
+
+  /* 아이콘 */
+  --color-folder-tab: #4fa6ef;
+  --color-folder-body: #7cc3fb;
+  --color-folder-highlight: #a5d6fd;
+  --color-doc-page: #ffffff;
+  --color-doc-stroke: #c7c7cc;
+  --color-doc-fold: #e5e5ea;
+  --color-doc-markdown: #636366;
+  --color-doc-html: #f2711c;
+  --color-doc-css: #2f7cf6;
+  --color-doc-js: #e8b800;
+  --color-doc-image: #34c759;
+  --color-doc-pdf: #e5484d;
+  --color-doc-text: #8e8e93;
+  --color-sidebar-icon: #007aff;
+}

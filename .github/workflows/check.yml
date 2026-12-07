@@ -35,6 +35,10 @@ jobs:
         run: npm run unused
       - name: Unit tests
         run: npm test
+      - name: Install Chromium for interface tests
+        run: npx playwright install --with-deps chromium
+      - name: Interface tests
+        run: npm run test:ui
 
   platform-tests:
     # Native modules (better-sqlite3, sqlite-vec) must load on both release targets.
