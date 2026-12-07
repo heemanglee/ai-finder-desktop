@@ -31,6 +31,7 @@ Run `npm install` once after cloning. It installs the Git hooks through Husky. R
 | `npm run deps:check`   | Process boundaries in `.dependency-cruiser.cjs`, for example that the renderer imports neither main code nor Node modules |
 | `npm run unused`       | Unused files, exports, and dependencies with Knip                                                                         |
 | `npm test`             | Unit tests with Vitest                                                                                                    |
+| `npm run build:check`  | Builds the app as it ships and checks that `out/preload` and `out/renderer` contain no mock preload code or sample text   |
 | `npm run test:ui`      | Interface tests with Playwright against the renderer dev server, for example that the window regions match the prototype  |
 | `npm run check`        | All of the above                                                                                                          |
 
@@ -51,11 +52,11 @@ Before each commit, the pre-commit hook runs ESLint and Prettier on staged files
 
 `AIF_PRELOAD` chooses what `window.aiFinder` is. `ipc` (the default) forwards each call to main. `mock` answers from the prototype's sample folders and files (`src/preload/mock/`), with the prototype's suggested questions, answers, and search scope progress (400 ms to scan, then 600 ms per document). It follows the same contract in `src/shared/`, including large folder confirmation, the included items list, `temporarily-unavailable` skips, and `modified-on-disk` saves.
 
-| Command                        | Preload                                                                                                         |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`                  | IPC to main                                                                                                     |
-| `AIF_PRELOAD=mock npm run dev` | Mock, in the Electron window. The value is fixed when the preload is built, so a normal build leaves it out     |
-| `npm run dev:renderer`         | Always the mock: a browser has no Electron preload, so the dev server loads `src/preload/mock/browser.ts` first |
+| Command                        | Preload                                                                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                  | IPC to main                                                                                                                                       |
+| `AIF_PRELOAD=mock npm run dev` | Mock, in the Electron window. The value is fixed when the preload is built, so a normal build leaves it out (`npm run build:check` verifies this) |
+| `npm run dev:renderer`         | Always the mock: a browser has no Electron preload, so the dev server loads `src/preload/mock/browser.ts` first                                   |
 
 The mock takes its times from `Date` and `setTimeout`, so a fixed clock (Playwright `page.clock`, Vitest fake timers) gives the same screens every run. `createMockApi(options)` changes the timings, lowers the 2,000-document confirmation threshold, or marks documents as temporarily unavailable for tests.
 

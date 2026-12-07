@@ -9,20 +9,27 @@ const KB = 1024;
 /** Noon in Korea, so the date reads the same in any time zone a test runs in. */
 const day = (date: string) => `${date}T03:00:00.000Z`;
 
-const SPEC_BODY = [
-  '# AI Finder 프로젝트 목표와 MVP',
-  '## 프로젝트 목표',
-  '파일명이나 저장 위치를 잊어도 기억나는 내용을 한국어로 설명해 원본 문서를 찾을 수 있는 로컬 우선 파일 브라우저를 만든다. macOS와 Windows에서 macOS Finder에 익숙한 탐색 방식을 제공한다. 파일 탐색과 관리는 OS가 접근을 허용한 경로에서 제공하고, 문서 본문은 사용자가 검색 대상으로 등록한 폴더 안에서 로컬로 처리한다.',
-  '## MVP 1 · Finder 탐색과 수동 증분 인덱싱',
-  '사용자가 앱을 열면 즐겨찾는 위치와 폴더를 탐색하는 왼쪽 사이드바, 경로 이동 도구, 중앙 파일 목록이 보인다. 기본 탐색 범위에는 목록 정렬, 기본 앱으로 열기, 복사·이동·휴지통으로 보내기·이름 변경·폴더 생성이 포함된다. 모델 설치 전에도 파일 브라우저를 사용할 수 있다.',
-  '각 폴더 목록 상단에는 현재 폴더와 모든 하위 폴더의 파일 및 폴더를 함께 설명하는 읽기 전용 요약 바를 표시한다. 파일·폴더 개수는 표시하지 않는다.',
-  '본문을 검색할 인덱스가 없으면 패널에서 폴더 등록으로 안내한다. 사용자가 검색 폴더를 지정하고 최초 인덱싱을 실행하면 하위 폴더까지 재귀 탐색한다. 본문 검색 대상은 TXT, Markdown, 텍스트를 추출할 수 있는 PDF로 한정한다.',
-  '파일을 바꾼 뒤 사용자가 인덱스 갱신 버튼을 누르면 등록 범위를 다시 확인한다. 추가·수정된 지원 문서만 본문 추출과 임베딩을 수행하고, 삭제가 확인된 파일은 검색 결과에서 제거한다.',
-  '## MVP 2 · 자동 증분 인덱싱',
-  '사용자가 등록한 폴더의 생성·수정·이동·삭제 이벤트를 감지해 MVP 1의 증분 갱신을 자동 실행한다. 연속 저장으로 발생한 중복 이벤트를 합치고 앱 종료 중 생긴 변경은 다음 실행 때 확인한다.',
-  '## MVP 3 이후 방향',
-  '사용자가 허용한 범위에서 자동 인덱싱 대상을 넓히고, 대량 문서 처리 시 메모리·배터리 사용량과 검색 품질을 개선한다. OCR, 추가 문서 형식, 생성형 요약의 우선순위는 첫 두 버전의 사용 결과를 바탕으로 결정한다.',
-].join('\n\n');
+/**
+ * The MVP spec's text. A function rather than a top-level constant: the bundler keeps a top-level
+ * `[...].join()` call in case it has side effects, which would leave this text in a build without
+ * the mock (scripts/check-no-mock-in-build.mjs checks this).
+ */
+function specBody(): string {
+  return [
+    '# AI Finder 프로젝트 목표와 MVP',
+    '## 프로젝트 목표',
+    '파일명이나 저장 위치를 잊어도 기억나는 내용을 한국어로 설명해 원본 문서를 찾을 수 있는 로컬 우선 파일 브라우저를 만든다. macOS와 Windows에서 macOS Finder에 익숙한 탐색 방식을 제공한다. 파일 탐색과 관리는 OS가 접근을 허용한 경로에서 제공하고, 문서 본문은 사용자가 검색 대상으로 등록한 폴더 안에서 로컬로 처리한다.',
+    '## MVP 1 · Finder 탐색과 수동 증분 인덱싱',
+    '사용자가 앱을 열면 즐겨찾는 위치와 폴더를 탐색하는 왼쪽 사이드바, 경로 이동 도구, 중앙 파일 목록이 보인다. 기본 탐색 범위에는 목록 정렬, 기본 앱으로 열기, 복사·이동·휴지통으로 보내기·이름 변경·폴더 생성이 포함된다. 모델 설치 전에도 파일 브라우저를 사용할 수 있다.',
+    '각 폴더 목록 상단에는 현재 폴더와 모든 하위 폴더의 파일 및 폴더를 함께 설명하는 읽기 전용 요약 바를 표시한다. 파일·폴더 개수는 표시하지 않는다.',
+    '본문을 검색할 인덱스가 없으면 패널에서 폴더 등록으로 안내한다. 사용자가 검색 폴더를 지정하고 최초 인덱싱을 실행하면 하위 폴더까지 재귀 탐색한다. 본문 검색 대상은 TXT, Markdown, 텍스트를 추출할 수 있는 PDF로 한정한다.',
+    '파일을 바꾼 뒤 사용자가 인덱스 갱신 버튼을 누르면 등록 범위를 다시 확인한다. 추가·수정된 지원 문서만 본문 추출과 임베딩을 수행하고, 삭제가 확인된 파일은 검색 결과에서 제거한다.',
+    '## MVP 2 · 자동 증분 인덱싱',
+    '사용자가 등록한 폴더의 생성·수정·이동·삭제 이벤트를 감지해 MVP 1의 증분 갱신을 자동 실행한다. 연속 저장으로 발생한 중복 이벤트를 합치고 앱 종료 중 생긴 변경은 다음 실행 때 확인한다.',
+    '## MVP 3 이후 방향',
+    '사용자가 허용한 범위에서 자동 인덱싱 대상을 넓히고, 대량 문서 처리 시 메모리·배터리 사용량과 검색 품질을 개선한다. OCR, 추가 문서 형식, 생성형 요약의 우선순위는 첫 두 버전의 사용 결과를 바탕으로 결정한다.',
+  ].join('\n\n');
+}
 
 export interface Sample {
   tree: MockTree;
@@ -71,7 +78,7 @@ export function createSample(): Sample {
   folder(folder(src, 'workers'), 'indexing');
   const docs = folder(project, 'docs');
   const specs = folder(folder(docs, 'superpowers'), 'specs');
-  file(specs, '2026-12-06-ai-finder-mvp-design.md', 9, '2026-12-06', SPEC_BODY);
+  file(specs, '2026-12-06-ai-finder-mvp-design.md', 9, '2026-12-06', specBody());
   const finder = folder(folder(docs, 'prototypes'), 'finder');
   file(finder, 'index.html', 3, '2026-12-06');
   file(finder, 'finder.css', 19, '2026-12-06');
