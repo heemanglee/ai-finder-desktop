@@ -55,7 +55,9 @@ Before each commit, the pre-commit hook runs ESLint and Prettier on staged files
 | `npm run build`        | Builds the main process, preload script, indexing worker, and renderer into `out/`                                     |
 | `npm start`            | Opens the app from the last build                                                                                      |
 
-The main process opens one 1280 × 800 window. It starts the indexing worker as an Electron `utilityProcess` on the first search scope request, and the worker exits after three minutes without a job, which unloads the embedding model, or when the app quits. The renderer runs sandboxed with context isolation and reaches the rest of the app only through the preload API.
+The main process opens one 1280 × 800 window and starts the indexing worker as an Electron `utilityProcess`. The worker stops when the app quits. The renderer runs sandboxed with context isolation and reaches the rest of the app only through the preload API.
+
+Main starts the worker on the first search scope request, not at launch. The worker exits after three minutes without a queued job, which unloads the embedding model, and the next request starts it again. Main answers `searchScope.jobs()` from its own copy of the jobs, so the list stays available while the worker is down.
 
 ## Development status
 

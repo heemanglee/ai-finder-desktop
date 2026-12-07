@@ -19,10 +19,10 @@
     "unused": "knip",
     "test": "vitest run --passWithNoTests",
     "test:ui": "playwright test",
+    "test:electron": "electron-vite build && playwright test -c playwright.electron.config.ts",
     "visual": "node scripts/visual-check.mjs",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run deps:check && npm run unused && npm test && npm run test:ui",
-    "prepare": "husky",
-    "test:electron": "electron-vite build && playwright test -c playwright.electron.config.ts"
+    "prepare": "husky"
   },
   "lint-staged": {
     "*.{ts,tsx,js,mjs,cjs}": [
