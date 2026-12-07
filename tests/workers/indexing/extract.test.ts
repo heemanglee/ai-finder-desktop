@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   documentKind,
   extractText,
@@ -45,6 +45,12 @@ describe('normalizing extracted text', () => {
 });
 
 describe('PDF text', () => {
+  // The first pdfjs import takes about 7 s on Windows CI runners, longer than a
+  // test's 5 s limit. Load it once here; extractText's own import reuses it.
+  beforeAll(async () => {
+    await import('pdfjs-dist/legacy/build/pdf.mjs');
+  }, 60_000);
+
   it('separates words in a PDF printed with Apple SD Gothic Neo alone', async () => {
     const bytes = fixture('apple-sd-gothic-neo-only.pdf');
     // The fixture really has the problem: its raw text layer uses U+0001 as the space.

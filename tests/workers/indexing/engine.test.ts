@@ -1,6 +1,6 @@
 import { copyFileSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { IndexEvent } from '../../../src/shared/search-scope';
 import { CONFIRMATION_THRESHOLD, EngineError } from '../../../src/workers/indexing/engine';
 import { nodeFileSystem, type FileSystem } from '../../../src/workers/indexing/file-system';
@@ -9,6 +9,12 @@ import { Harness } from './engine-helpers';
 const scannedPdf = readFileSync(join(import.meta.dirname, '../../fixtures/pdf/image-only.pdf'));
 
 let harness: Harness;
+
+// The first pdfjs import takes about 7 s on Windows CI runners, longer than a
+// test's 5 s limit. Load it once here; the engine's own import reuses it.
+beforeAll(async () => {
+  await import('pdfjs-dist/legacy/build/pdf.mjs');
+}, 60_000);
 
 afterEach(() => {
   harness.close();
