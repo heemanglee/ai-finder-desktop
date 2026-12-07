@@ -21,7 +21,7 @@ Tool versions are pinned to the latest stable releases when the package configur
 
 ## Checks
 
-Run `npm install` once after cloning. It installs the Git hooks through Husky.
+Run `npm install` once after cloning. It installs the Git hooks through Husky. Run `npx playwright install chromium` once for the interface tests.
 
 | Command                | What it checks                                                                                                            |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -31,23 +31,27 @@ Run `npm install` once after cloning. It installs the Git hooks through Husky.
 | `npm run deps:check`   | Process boundaries in `.dependency-cruiser.cjs`, for example that the renderer imports neither main code nor Node modules |
 | `npm run unused`       | Unused files, exports, and dependencies with Knip                                                                         |
 | `npm test`             | Unit tests with Vitest                                                                                                    |
+| `npm run test:ui`      | Interface tests with Playwright against the renderer dev server, for example that the window regions match the prototype  |
 | `npm run check`        | All of the above                                                                                                          |
+
+`npm run visual` runs the prototype's visual reference tests in `../docs/prototypes/finder/visual` against the renderer dev server, as described in the screen contract. Run `npm install` in that folder first. The script starts the renderer dev server, or uses `TARGET_URL` if a server is already running, and passes extra arguments to Playwright, for example `npm run visual -- -g "01"`. Set `AIF_VISUAL_DIR` when this repository is not checked out as `desktop/` in the project. Failed states leave expected, actual, and diff images in the visual folder's `test-results/`.
 
 Before each commit, the pre-commit hook runs ESLint and Prettier on staged files, then the type check and the process boundary check. A failed check stops the commit. On every pull request and every push to `main`, GitHub Actions runs `.github/workflows/check.yml`, which runs all of the checks.
 
 ## Running the app
 
-| Command         | What it does                                                                       |
-| --------------- | ---------------------------------------------------------------------------------- |
-| `npm run dev`   | Starts the renderer dev server and opens the app window with hot reload            |
-| `npm run build` | Builds the main process, preload script, indexing worker, and renderer into `out/` |
-| `npm start`     | Opens the app from the last build                                                  |
+| Command                | What it does                                                                                                           |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`          | Starts the renderer dev server and opens the app window with hot reload                                                |
+| `npm run dev:renderer` | Serves only the renderer at `http://127.0.0.1:5173/` for a browser, without Electron. `RENDERER_PORT` changes the port |
+| `npm run build`        | Builds the main process, preload script, indexing worker, and renderer into `out/`                                     |
+| `npm start`            | Opens the app from the last build                                                                                      |
 
 The main process opens one 1280 × 800 window and starts the indexing worker as an Electron `utilityProcess`. The worker stops when the app quits. The renderer runs sandboxed with context isolation and reaches the rest of the app only through the preload API.
 
 ## Development status
 
-The app skeleton, build scripts, and check tooling are in place. The renderer still shows a placeholder, and the preload API is empty until its contract is defined. The project MVP specification defines the requirements and acceptance criteria for implementation.
+The app skeleton, build scripts, and check tooling are in place. The preload API contract is defined in `src/shared/`. The renderer draws the empty window frame (sidebar, toolbar, file view, assistant panel, and path bar) with styles ported from the prototype. The project MVP specification defines the requirements and acceptance criteria for implementation.
 
 ## Source layout
 
