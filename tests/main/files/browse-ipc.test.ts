@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type IpcMainLike, registerBrowseIpc } from '../../../src/main/files/browse-ipc';
 import type { OsLocations } from '../../../src/main/files/places';
 import { IPC } from '../../../src/shared/ipc-channels';
-import { allowListing, denyListing, permissionsApply, removeFolder, tempFolder } from './helpers';
+import { allowListing, denyListing, removeFolder, tempFolder } from './helpers';
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
 
@@ -80,22 +80,22 @@ describe('registerBrowseIpc', () => {
     },
   );
 
-  it.runIf(permissionsApply)(
-    'answers a denied folder with access-denied instead of throwing',
-    async () => {
-      const denied = join(root, 'denied');
-      await mkdir(denied);
-      await denyListing(denied);
-      try {
-        await expect(ipc.invoke(IPC.files.listFolder, denied)).resolves.toMatchObject({
-          ok: false,
-          error: { code: 'access-denied', path: denied },
-        });
-      } finally {
-        await allowListing(denied);
-      }
-    },
-  );
+  it('answers a denied folder with access-denied instead of throwing', async (context) => {
+    const denied = join(root, 'denied');
+    await mkdir(denied);
+    if (!(await denyListing(denied))) {
+      await allowListing(denied);
+      context.skip('This process can still list a denied folder.');
+    }
+    try {
+      await expect(ipc.invoke(IPC.files.listFolder, denied)).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'access-denied', path: denied },
+      });
+    } finally {
+      await allowListing(denied);
+    }
+  });
 
   it('fails files:startFolder with internal when the OS gives no home folder', async () => {
     const throwing = fakeIpcMain();

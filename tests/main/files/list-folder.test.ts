@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listFolder } from '../../../src/main/files/list-folder';
 import type { FolderListing } from '../../../src/shared/files';
 import type { Result } from '../../../src/shared/result';
-import { allowListing, denyListing, permissionsApply, removeFolder, tempFolder } from './helpers';
+import { allowListing, denyListing, removeFolder, tempFolder } from './helpers';
 
 function listed(result: Result<FolderListing>): FolderListing {
   if (!result.ok)
@@ -129,25 +129,25 @@ describe('listFolder', () => {
     });
   });
 
-  it.runIf(permissionsApply)(
-    'returns access-denied for a folder the OS refuses to list, and other folders still list',
-    async () => {
-      const denied = join(root, 'denied');
-      await mkdir(denied);
-      await writeFile(join(denied, 'secret.txt'), '');
-      await denyListing(denied);
-      try {
-        await expect(listFolder(denied)).resolves.toMatchObject({
-          ok: false,
-          error: { code: 'access-denied', path: denied },
-        });
-        // The parent still lists, with the denied folder in it.
-        expect(names(listed(await listFolder(root)))).toEqual(['denied']);
-      } finally {
-        await allowListing(denied);
-      }
-    },
-  );
+  it('returns access-denied for a folder the OS refuses to list, and other folders still list', async (context) => {
+    const denied = join(root, 'denied');
+    await mkdir(denied);
+    await writeFile(join(denied, 'secret.txt'), '');
+    if (!(await denyListing(denied))) {
+      await allowListing(denied);
+      context.skip('This process can still list a denied folder.');
+    }
+    try {
+      await expect(listFolder(denied)).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'access-denied', path: denied },
+      });
+      // The parent still lists, with the denied folder in it.
+      expect(names(listed(await listFolder(root)))).toEqual(['denied']);
+    } finally {
+      await allowListing(denied);
+    }
+  });
 });
 
 describe('listFolder on this OS', () => {
