@@ -177,6 +177,12 @@ export class IndexStore {
       -- Items newly included by a job still waiting for the large folder
       -- confirmation. They are taken out of the scope again if the app stops first.
       CREATE TABLE IF NOT EXISTS pending_includes (path TEXT PRIMARY KEY);
+      -- Exclusions a pending include dropped, put back if it is taken out again.
+      CREATE TABLE IF NOT EXISTS pending_include_exclusions (
+        include_path TEXT NOT NULL,
+        path TEXT NOT NULL,
+        PRIMARY KEY (include_path, path)
+      );
 
       -- What the user put in or took out of the search scope. The entry with the
       -- longest matching path decides whether a file is in scope.
@@ -404,14 +410,52 @@ export class IndexStore {
     })();
   }
 
-  addPendingInclude(path: string): void {
-    this.db
-      .prepare('INSERT OR IGNORE INTO pending_includes VALUES (?)')
-      .run(this.trimSeparator(path));
+  /**
+   * Puts an item in the search scope for a job that has not passed the large
+   * folder confirmation yet. The exclusions inside it that `includeScope`
+   * drops are saved, so `undoPendingInclude` can put them back, also after an
+   * app restart.
+   */
+  includePending(path: string): void {
+    const target = this.trimSeparator(path);
+    this.db.transaction(() => {
+      const save = this.db.prepare(
+        'INSERT OR IGNORE INTO pending_include_exclusions VALUES (?, ?)',
+      );
+      for (const entry of this.scopeEntries())
+        if (entry.kind === 'exclude' && this.isSameOrUnder(entry.path, target))
+          save.run(target, entry.path);
+      this.includeScope(target);
+      this.db.prepare('INSERT OR IGNORE INTO pending_includes VALUES (?)').run(target);
+    })();
   }
 
-  removePendingInclude(path: string): void {
-    this.db.prepare('DELETE FROM pending_includes WHERE path = ?').run(this.trimSeparator(path));
+  /** The job passed the confirmation step: the item stays and its dropped exclusions are gone for good. */
+  settlePendingInclude(path: string): void {
+    const target = this.trimSeparator(path);
+    this.db.transaction(() => {
+      this.forgetPendingInclude(target);
+    })();
+  }
+
+  /**
+   * Takes a pending include back out of the search scope and restores the
+   * exclusions it dropped, so the scope is what it was before. Returns how many
+   * files were deleted from the index.
+   */
+  undoPendingInclude(path: string): number {
+    const target = this.trimSeparator(path);
+    return this.db.transaction(() => {
+      const dropped = (
+        this.db
+          .prepare(
+            'SELECT path FROM pending_include_exclusions WHERE include_path = ? ORDER BY path',
+          )
+          .all(target) as { path: string }[]
+      ).map((row) => row.path);
+      this.forgetPendingInclude(target);
+      return this.removeFromScope(target, dropped);
+    })();
   }
 
   pendingIncludes(): string[] {
@@ -449,21 +493,7 @@ export class IndexStore {
    */
   excludeScope(path: string): number {
     const target = this.trimSeparator(path);
-    return this.db.transaction(() => {
-      this.db.prepare('DELETE FROM scope_entries WHERE path = ?').run(target);
-      // Exclusions inside the removed range no longer mean anything.
-      this.deleteEntriesUnder(target, 'exclude');
-      // Still covered by a parent folder: record an exclusion so the parent skips it.
-      if (this.inScope(target))
-        this.db.prepare(`INSERT INTO scope_entries VALUES (?, 'exclude')`).run(target);
-
-      const files = this.filesUnder(target).filter((file) => !this.inScope(file.path));
-      for (const file of files) this.deleteFile(file.file_key);
-      for (const record of this.skipRecordsUnder(target))
-        if (!this.inScope(record.path))
-          this.db.prepare('DELETE FROM skipped_files WHERE file_key = ?').run(record.fileKey);
-      return files.length;
-    })();
+    return this.db.transaction(() => this.removeFromScope(target, []))();
   }
 
   /** Whether a path is in the search scope: the entry with the longest matching path decides. */
@@ -588,6 +618,35 @@ export class IndexStore {
       this.db.prepare('DELETE FROM chunk_vectors WHERE rowid = ?').run(BigInt(id));
       this.db.prepare('DELETE FROM chunks WHERE id = ?').run(id);
     }
+  }
+
+  /**
+   * Removes the scope entry at `target` and deletes the index of files no other
+   * included entry still covers. `restore` lists exclusions to put back first.
+   */
+  private removeFromScope(target: string, restore: string[]): number {
+    this.db.prepare('DELETE FROM scope_entries WHERE path = ?').run(target);
+    // Exclusions inside the removed range no longer mean anything.
+    this.deleteEntriesUnder(target, 'exclude');
+    // Still covered by a parent folder: record an exclusion so the parent skips it.
+    if (this.inScope(target))
+      this.db.prepare(`INSERT INTO scope_entries VALUES (?, 'exclude')`).run(target);
+    const restoreExclusion = this.db.prepare(
+      `INSERT OR IGNORE INTO scope_entries VALUES (?, 'exclude')`,
+    );
+    for (const path of restore) restoreExclusion.run(path);
+
+    const files = this.filesUnder(target).filter((file) => !this.inScope(file.path));
+    for (const file of files) this.deleteFile(file.file_key);
+    for (const record of this.skipRecordsUnder(target))
+      if (!this.inScope(record.path))
+        this.db.prepare('DELETE FROM skipped_files WHERE file_key = ?').run(record.fileKey);
+    return files.length;
+  }
+
+  private forgetPendingInclude(target: string): void {
+    this.db.prepare('DELETE FROM pending_includes WHERE path = ?').run(target);
+    this.db.prepare('DELETE FROM pending_include_exclusions WHERE include_path = ?').run(target);
   }
 
   private filesUnder(path: string): { file_key: string; path: string }[] {

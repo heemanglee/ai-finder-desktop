@@ -1,6 +1,6 @@
 import { copyFileSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IndexEvent } from '../../../src/shared/search-scope';
 import { CONFIRMATION_THRESHOLD, EngineError } from '../../../src/workers/indexing/engine';
 import { nodeFileSystem, type FileSystem } from '../../../src/workers/indexing/file-system';
@@ -293,6 +293,109 @@ describe('the large folder confirmation', () => {
 
     expect(harness.store.scopeEntries()).toEqual([]);
     expect(harness.store.pendingIncludes()).toEqual([]);
+  });
+});
+
+describe('a new include that does not pass the confirmation step keeps exclusions inside it', () => {
+  /**
+   * `A/B` is in the search scope with `A/B/C` excluded. Including the parent
+   * `A` drops that exclusion for as long as the job waits; if the job never
+   * passes the confirmation step, the scope goes back to what it was.
+   */
+  async function setUp() {
+    harness = new Harness({ confirmationThreshold: 1 });
+    harness.write('A/top.md', '상위 문서');
+    harness.write('A/B/open.md', '공개 문서');
+    const secret = harness.write('A/B/C/secret.md', '비밀 문서');
+    harness.store.includeScope(harness.path('A', 'B'));
+    harness.store.excludeScope(harness.path('A', 'B', 'C'));
+    await refreshAndWait();
+    const before = harness.store.scopeEntries();
+    expect(before).toEqual([
+      { path: harness.path('A', 'B'), kind: 'include' },
+      { path: harness.path('A', 'B', 'C'), kind: 'exclude' },
+    ]);
+    expect(harness.found('문서')).toEqual([harness.path('A', 'B', 'open.md')]);
+    return { before, secret };
+  }
+
+  /** The scope is back to `before`, and a refresh still leaves the excluded document out. */
+  async function expectScopeRestored(before: ReturnType<typeof harness.store.scopeEntries>) {
+    expect(harness.store.scopeEntries()).toEqual(before);
+    expect(harness.store.pendingIncludes()).toEqual([]);
+    const { end } = await refreshAndWait();
+    expect(end.type).toBe('published');
+    expect(harness.found('비밀')).toEqual([]);
+    expect(harness.found('문서')).toEqual([harness.path('A', 'B', 'open.md')]);
+  }
+
+  it('restores the exclusion when the confirmation is cancelled', async () => {
+    const { before } = await setUp();
+    const job = await harness.engine.include(harness.path('A'));
+    await harness.next('confirmation-required', job.id);
+
+    harness.engine.cancel(job.id);
+
+    expect(await harness.settled(job.id)).toMatchObject({ type: 'cancelled' });
+    await expectScopeRestored(before);
+  });
+
+  it('restores the exclusion when the job is cancelled while waiting', async () => {
+    const { before } = await setUp();
+    harness.write('X/one.md', '하나');
+    harness.write('X/two.md', '둘');
+    const ahead = await harness.engine.include(harness.path('X'));
+    await harness.next('confirmation-required', ahead.id);
+    const waiting = await harness.engine.include(harness.path('A'));
+    expect(harness.engine.jobs().find((j) => j.id === waiting.id)?.status).toBe('waiting');
+
+    harness.engine.cancel(waiting.id);
+    harness.engine.cancel(ahead.id);
+    await harness.settled(ahead.id);
+
+    expect(harness.engine.jobs().find((j) => j.id === waiting.id)?.status).toBe('cancelled');
+    await expectScopeRestored(before);
+  });
+
+  it('restores the exclusion when the job fails before the confirmation step', async () => {
+    const { before } = await setUp();
+    vi.spyOn(harness.store, 'liveFilesUnder').mockImplementationOnce(() => {
+      throw new Error('database is locked');
+    });
+
+    const job = await harness.engine.include(harness.path('A'));
+
+    expect(await harness.settled(job.id)).toMatchObject({
+      type: 'failed',
+      message: 'database is locked',
+    });
+    await expectScopeRestored(before);
+  });
+
+  it('restores the exclusion when the app stops during the confirmation', async () => {
+    const { before } = await setUp();
+    const job = await harness.engine.include(harness.path('A'));
+    await harness.next('confirmation-required', job.id);
+
+    harness.restart();
+
+    await expectScopeRestored(before);
+  });
+
+  it('drops the exclusion for good once the user confirms', async () => {
+    const { secret } = await setUp();
+    const job = await harness.engine.include(harness.path('A'));
+    await harness.next('confirmation-required', job.id);
+
+    harness.engine.confirm(job.id);
+    expect(await harness.settled(job.id)).toMatchObject({ type: 'published' });
+    harness.restart();
+
+    expect(harness.store.scopeEntries()).toEqual([
+      { path: harness.path('A'), kind: 'include' },
+      { path: harness.path('A', 'B'), kind: 'include' },
+    ]);
+    expect(harness.found('비밀')).toEqual([secret]);
   });
 });
 

@@ -93,12 +93,10 @@ export class IndexingEngine {
     this.onIdle = options.onIdle;
 
     // Jobs do not survive a restart. Items still waiting for confirmation were
-    // never confirmed, so they leave the search scope again.
+    // never confirmed, so they leave the search scope again and the exclusions
+    // they dropped come back.
     this.store.discardAllStaged();
-    for (const path of this.store.pendingIncludes()) {
-      this.store.excludeScope(path);
-      this.store.removePendingInclude(path);
-    }
+    for (const path of this.store.pendingIncludes()) this.store.undoPendingInclude(path);
   }
 
   /**
@@ -125,8 +123,7 @@ export class IndexingEngine {
       throw new EngineError('invalid-input', 'Only TXT, Markdown, and PDF files can be included.');
 
     if (this.store.inScope(target)) return this.enqueue(target, []);
-    this.store.includeScope(target);
-    this.store.addPendingInclude(target);
+    this.store.includePending(target);
     return this.enqueue(target, [target]);
   }
 
@@ -527,17 +524,17 @@ export class IndexingEngine {
 
   /** The job passed the confirmation step: its items are now ordinary parts of the scope. */
   private settleIncludes(job: Job): void {
-    for (const path of job.newlyIncluded) this.store.removePendingInclude(path);
+    for (const path of job.newlyIncluded) this.store.settlePendingInclude(path);
     job.pending = false;
   }
 
-  /** Takes items a job newly included back out of the scope, if it has not passed confirmation. */
+  /**
+   * Takes items a job newly included back out of the scope, if it has not
+   * passed confirmation, and restores the exclusions inside them.
+   */
   private undoIncludes(job: Job): void {
     if (!job.pending) return;
-    for (const path of job.newlyIncluded) {
-      this.store.excludeScope(path);
-      this.store.removePendingInclude(path);
-    }
+    for (const path of job.newlyIncluded) this.store.undoPendingInclude(path);
     job.pending = false;
   }
 
