@@ -33,11 +33,21 @@ interface WalkOptions {
   join: (folder: string, name: string) => string;
   /** Whether a path is in the search scope for this job. */
   inScope: (path: string) => boolean;
+  /** Whether the user included a path directly. Such a hidden item is walked, not skipped. */
+  included: (path: string) => boolean;
   signal: AbortSignal;
 }
 
 /** Trash folders on macOS (`.Trash`, `.Trashes`) and Windows. */
 const TRASH = new Set(['.trash', '.trashes', '$recycle.bin', 'recycler']);
+
+/**
+ * Whether the scan skips an item with this name inside an included folder:
+ * hidden items (names starting with a dot) and trash folders.
+ */
+export function isSkippedName(name: string): boolean {
+  return name.startsWith('.') || TRASH.has(name.toLowerCase());
+}
 
 /** Whether a path is a trash folder or inside one. Items there cannot join the search scope. */
 export function isInTrash(path: string): boolean {
@@ -47,7 +57,8 @@ export function isInTrash(path: string): boolean {
 /**
  * Walks the given roots recursively without following symbolic links. Hidden
  * items (names starting with a dot), trash folders, and paths outside the scope
- * are skipped. A root itself may be hidden when the user included it directly.
+ * are skipped. A root itself, or a hidden item the user included directly, is
+ * walked even though it is hidden.
  */
 export async function walk(roots: string[], options: WalkOptions): Promise<WalkResult> {
   const result: WalkResult = { documents: [], other: 0, unreachable: [] };
@@ -99,8 +110,10 @@ export async function walk(roots: string[], options: WalkOptions): Promise<WalkR
       continue;
     }
     const children = names
-      .filter((name) => !name.startsWith('.') && !TRASH.has(name.toLowerCase()))
-      .map((name) => options.join(path, name))
+      .filter((name) => !TRASH.has(name.toLowerCase()))
+      .map((name) => ({ name, child: options.join(path, name) }))
+      .filter(({ name, child }) => !name.startsWith('.') || options.included(child))
+      .map(({ child }) => child)
       .filter((child) => options.inScope(child))
       .sort()
       .reverse();
