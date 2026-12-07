@@ -1,7 +1,16 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type { AiFinderApi, AppPlatform } from '../../src/shared/api';
-import type { AnswerEvent, AnswerStage } from '../../src/shared/assistant';
-import type { PlaceRole, SidebarPlace } from '../../src/shared/files';
+import type {
+  AnswerEvent,
+  AnswerStage,
+  Conversation,
+  ConversationSource,
+  ConversationSummary,
+  ConversationTurn,
+  Source,
+  SourceFileState,
+} from '../../src/shared/assistant';
+import type { FileId, PlaceRole, SidebarPlace } from '../../src/shared/files';
 import { IPC } from '../../src/shared/ipc-channels';
 import type { ApiErrorCode, Result } from '../../src/shared/result';
 import type {
@@ -88,5 +97,57 @@ describe('preload API contract', () => {
     expectTypeOf<AppPlatform>().toEqualTypeOf<'darwin' | 'win32'>();
     expectTypeOf<AiFinderApi['platform']>().toEqualTypeOf<AppPlatform>();
     expectTypeOf(IPC).not.toHaveProperty('platform');
+  });
+
+  it('marks saved sources as available or missing, and keeps live sources as they were', () => {
+    expectTypeOf<SourceFileState>().toEqualTypeOf<'available' | 'missing'>();
+    // A saved source is a live source plus its file state, and nothing else.
+    expectTypeOf<ConversationSource>().toExtend<Source>();
+    expectTypeOf<Pick<ConversationSource, keyof Source>>().toEqualTypeOf<Source>();
+    expectTypeOf<Omit<ConversationSource, keyof Source>>().toEqualTypeOf<{
+      fileState: SourceFileState;
+    }>();
+    expectTypeOf<Extract<AnswerEvent, { type: 'sources' }>>().toEqualTypeOf<{
+      type: 'sources';
+      requestId: string;
+      sources: Source[];
+    }>();
+    expectTypeOf<Source>().toEqualTypeOf<{
+      number: number;
+      fileId: FileId;
+      path: string;
+      name: string;
+      relativeFolder: string[];
+      matchedIn: 'body' | 'name' | 'attachment';
+      matchedTerms: string[];
+      excerpt?: string;
+      attached: boolean;
+    }>();
+  });
+
+  it('splits a conversation turn by status, with no answer or sources while incomplete', () => {
+    expectTypeOf<ConversationTurn>().toEqualTypeOf<
+      | {
+          question: string;
+          askedAt: string;
+          attachedNames: string[];
+          status: 'answered';
+          answer: string;
+          sources: ConversationSource[];
+        }
+      | { question: string; askedAt: string; attachedNames: string[]; status: 'incomplete' }
+    >();
+    expectTypeOf<Conversation['turns']>().toEqualTypeOf<ConversationTurn[]>();
+  });
+
+  it('keeps the conversation API, channels, and errors as they were', () => {
+    expectTypeOf<AiFinderApi['assistant']['conversations']>().toEqualTypeOf<
+      () => Promise<Result<ConversationSummary[]>>
+    >();
+    expectTypeOf<AiFinderApi['assistant']['conversation']>().toEqualTypeOf<
+      (id: string) => Promise<Result<Conversation>>
+    >();
+    expectTypeOf(IPC.assistant.conversations).toEqualTypeOf<'assistant:conversations'>();
+    expectTypeOf(IPC.assistant.conversation).toEqualTypeOf<'assistant:conversation'>();
   });
 });

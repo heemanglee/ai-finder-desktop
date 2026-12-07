@@ -119,6 +119,12 @@ export function fileIdOf(id: number): FileId {
   return `mock-${String(id)}` as FileId;
 }
 
+/** The node id in a FileId made by `fileIdOf`, or undefined for any other FileId. */
+export function nodeIdOf(fileId: FileId): number | undefined {
+  const match = /^mock-(\d+)$/.exec(fileId);
+  return match ? Number(match[1]) : undefined;
+}
+
 /** TXT, Markdown, and PDF are the documents whose text is searched. */
 export function isSupportedDocument(node: MockNode): boolean {
   return !node.folder && /\.(txt|md|pdf)$/i.test(node.name);
