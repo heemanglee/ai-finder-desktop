@@ -171,6 +171,35 @@ describe('search scope entries', () => {
     expect(store.scopeEntries()).not.toContainEqual({ path: '/work/sub', kind: 'exclude' });
   });
 
+  it('restores the exclusions a pending include dropped when it is undone, also after reopening', () => {
+    store.includeScope('/a/b');
+    store.excludeScope('/a/b/c');
+    const before = store.scopeEntries();
+    store.includePending('/a');
+    expect(store.inScope('/a/b/c/secret.md')).toBe(true);
+
+    store.close();
+    store = new IndexStore(join(dir, 'index.db'), { dimensions: DIMS });
+    expect(store.pendingIncludes()).toEqual(['/a']);
+    store.undoPendingInclude('/a');
+
+    expect(store.scopeEntries()).toEqual(before);
+    expect(store.inScope('/a/b/c/secret.md')).toBe(false);
+    expect(store.pendingIncludes()).toEqual([]);
+  });
+
+  it('forgets the dropped exclusions once a pending include is settled', () => {
+    store.includeScope('/a/b');
+    store.excludeScope('/a/b/c');
+    store.includePending('/a');
+    store.settlePendingInclude('/a');
+    store.undoPendingInclude('/a');
+
+    expect(store.pendingIncludes()).toEqual([]);
+    expect(store.scopeEntries()).toContainEqual({ path: '/a/b', kind: 'include' });
+    expect(store.scopeEntries()).not.toContainEqual({ path: '/a/b/c', kind: 'exclude' });
+  });
+
   it('matches Windows paths with a backslash separator', () => {
     store.close();
     store = new IndexStore(join(dir, 'win.db'), { dimensions: DIMS, separator: '\\' });
