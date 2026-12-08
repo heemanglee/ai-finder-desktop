@@ -1,4 +1,4 @@
-import { type FSWatcher, watch as fsWatch } from 'node:fs';
+import { type BigIntStats, type FSWatcher, watch as fsWatch } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, isAbsolute, resolve } from 'node:path';
 import type { FolderChange } from '../../shared/files';
@@ -44,11 +44,19 @@ const watchWithFs: WatchFolderFn = (path, onChange, onError) => {
   return watcher;
 };
 
-/** The same folder, not just one at the same path: device and file number. */
+/**
+ * The same folder, not just one at the same path: device, file number, and
+ * creation time. Linux reuses a deleted folder's file number at once, so a
+ * folder made again at the same path differs only in its creation time.
+ */
+function identityFrom(info: BigIntStats): string {
+  return [info.dev, info.ino, info.birthtimeNs].map(String).join(':');
+}
+
 async function identityOf(path: string): Promise<string | undefined> {
   try {
     const info = await stat(path, { bigint: true });
-    return info.isDirectory() ? `${info.dev.toString()}:${info.ino.toString()}` : undefined;
+    return info.isDirectory() ? identityFrom(info) : undefined;
   } catch {
     return undefined;
   }
@@ -141,7 +149,7 @@ export class FolderWatcher {
     try {
       const info = await stat(path, { bigint: true });
       if (!info.isDirectory()) return fail('invalid-input', `${path} is not a folder.`, path);
-      identity = `${info.dev.toString()}:${info.ino.toString()}`;
+      identity = identityFrom(info);
     } catch (error) {
       return watchFailure(error, path);
     }
