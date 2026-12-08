@@ -5,6 +5,7 @@ import { IndexingWorker } from './indexing-worker';
 import { registerSearchScopeIpc } from './search-scope-ipc';
 import { createWindowOptions } from './window-options';
 import { registerFileOpsIpc } from './file-ops-ipc';
+import { registerTextIpc } from './text/text-ipc';
 
 // End-to-end tests point the app at a temporary data folder.
 const userDataDir = process.env.AIF_USER_DATA_DIR;
@@ -61,3 +62,4 @@ app.on('before-quit', () => {
 });
 
 registerFileOpsIpc();
+registerTextIpc();
