@@ -607,13 +607,14 @@ describe('documents that cannot be read right now', () => {
 
   it('keeps the index of a folder whose drive is disconnected', async () => {
     harness = new Harness();
-    harness.write('drive/a.md', '외장 드라이브 문서 하나');
-    harness.write('drive/sub/b.md', '외장 드라이브 문서 둘');
-    const drive = harness.path('drive');
+    harness.write('mnt/drive/a.md', '외장 드라이브 문서 하나');
+    harness.write('mnt/drive/sub/b.md', '외장 드라이브 문서 둘');
+    const drive = harness.path('mnt', 'drive');
     await includeAndWait(drive);
 
-    // The drive disappears, as when it is unplugged.
-    renameSync(drive, harness.path('unplugged'));
+    // The drive disappears with the folder above it, as when it is unplugged.
+    // (A folder whose parent is still there counts as deleted, AIF-34.)
+    renameSync(harness.path('mnt'), harness.path('unplugged'));
     const { job } = await refreshAndWait();
 
     expect(scanFinished(job.id)).toMatchObject({ removed: 0 });
@@ -627,7 +628,7 @@ describe('documents that cannot be read right now', () => {
     ]);
     expect(harness.found('드라이브')).toEqual([join(drive, 'a.md'), join(drive, 'sub', 'b.md')]);
 
-    renameSync(harness.path('unplugged'), drive);
+    renameSync(harness.path('unplugged'), harness.path('mnt'));
     const back = await refreshAndWait();
     expect(scanFinished(back.job.id)).toMatchObject({ total: 0, removed: 0, skipped: [] });
   });
@@ -957,11 +958,15 @@ describe('the job queue', () => {
   it('rejects items in the trash, unsupported files, and missing paths', async () => {
     harness = new Harness();
     harness.write('표.xlsx', 'x');
-    harness.write('.Trash/메모.md', '휴지통');
+    // The OS trash (`src/shared/trash.ts`): `~/.Trash` on macOS, `<drive>:\$Recycle.Bin` on Windows.
+    const trashed =
+      process.platform === 'win32'
+        ? 'C:\\$Recycle.Bin\\S-1-5-21\\메모.md'
+        : harness.write('.Trash/메모.md', '휴지통');
     await expect(harness.engine.include(harness.path('표.xlsx'))).rejects.toMatchObject({
       code: 'invalid-input',
     });
-    await expect(harness.engine.include(harness.path('.Trash/메모.md'))).rejects.toMatchObject({
+    await expect(harness.engine.include(trashed)).rejects.toMatchObject({
       code: 'invalid-input',
     });
     await expect(harness.engine.include(harness.path('없음'))).rejects.toMatchObject({

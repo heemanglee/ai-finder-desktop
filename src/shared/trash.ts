@@ -12,8 +12,10 @@ export function trashFolder(platform: NodeJS.Platform, home: string): string | u
 /**
  * Whether a path is the OS trash or inside it: `~/.Trash` on macOS, and
  * `<drive>:\$Recycle.Bin` on Windows. Case is ignored on both. Items there
- * cannot join the search scope, so `searchScope.include` rejects them (AIF-34)
- * with this same check.
+ * cannot join the search scope: main's `searchScope.include` rejects them, and
+ * the indexing worker skips them while scanning, both with this one check
+ * (AIF-34). Other folders named like a trash, such as `.Trashes` on an
+ * external drive, are not the trash; the scan skips them only as hidden items.
  */
 export function isInTrash(path: string, platform: NodeJS.Platform, home: string): boolean {
   if (platform === 'win32') {

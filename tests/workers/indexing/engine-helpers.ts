@@ -134,6 +134,11 @@ export class Harness {
       store: this.store,
       embedder: this.embedder,
       fs: this.options.fs ?? nodeFileSystem,
+      // The app runs on macOS and Windows only, and treats any other OS (such as
+      // the Linux CI runner) as macOS. The temporary folder stands in for the
+      // home folder, so `.Trash` in it is the macOS trash.
+      platform: process.platform === 'win32' ? 'win32' : 'darwin',
+      home: this.root,
       ...(this.options.confirmationThreshold === undefined
         ? {}
         : { confirmationThreshold: this.options.confirmationThreshold }),

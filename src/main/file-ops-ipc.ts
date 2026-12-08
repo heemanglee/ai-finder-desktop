@@ -4,6 +4,7 @@ import { IPC } from '../shared/ipc-channels';
 import { ipcInput } from '../shared/ipc-schemas';
 import type { Result } from '../shared/result';
 import { FileOps } from './file-ops/file-ops';
+import { requestScopeUpdate } from './scope-updates';
 
 /** The parts of `ipcMain` used here, so the handlers can be tested without Electron. */
 export interface IpcMainLike {
@@ -91,8 +92,8 @@ export function registerFileOpsHandlers(ipc: IpcMainLike, ops: FileOps): void {
 /**
  * Registers the file operation handlers on Electron's `ipcMain`. Trash goes to
  * the OS trash on both macOS and Windows (`shell.trashItem`), never a
- * permanent delete. Returns the service, whose `onChange` the search scope will
- * follow (M3).
+ * permanent delete. What the operations change on disk is passed to the search
+ * scope, so moved, renamed, and trashed items are followed (AIF-34).
  */
 export function registerFileOpsIpc(): FileOps {
   const ops = new FileOps({
@@ -100,6 +101,7 @@ export function registerFileOpsIpc(): FileOps {
     trashItem: (path) => shell.trashItem(path),
     openPath: (path) => shell.openPath(path),
   });
+  ops.onChange(requestScopeUpdate);
   registerFileOpsHandlers(ipcMain, ops);
   return ops;
 }
