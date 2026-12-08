@@ -1,8 +1,8 @@
 import { stat } from 'node:fs/promises';
 import type { PlaceRole, SidebarPlace } from '../../shared/files';
 import type { Result } from '../../shared/result';
+import { trashFolder } from '../../shared/trash';
 import { errorCodeOf, fail } from './errors';
-import { trashFolder } from './trash';
 
 /** The OS folders main asks Electron for (`app.getPath`). */
 export type OsFolder = 'home' | 'desktop' | 'documents' | 'downloads';

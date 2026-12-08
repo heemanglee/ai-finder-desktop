@@ -134,6 +134,8 @@ export class Harness {
       store: this.store,
       embedder: this.embedder,
       fs: this.options.fs ?? nodeFileSystem,
+      // The temporary folder stands in for the home folder, so `.Trash` in it is the macOS trash.
+      home: this.root,
       ...(this.options.confirmationThreshold === undefined
         ? {}
         : { confirmationThreshold: this.options.confirmationThreshold }),

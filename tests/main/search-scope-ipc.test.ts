@@ -1,5 +1,7 @@
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IndexingWorker } from '../../src/main/indexing-worker';
+import { requestScopeUpdate } from '../../src/main/scope-updates';
 import { registerSearchScopeIpc } from '../../src/main/search-scope-ipc';
 import { IPC } from '../../src/shared/ipc-channels';
 import type { Result } from '../../src/shared/result';
@@ -8,9 +10,15 @@ import { FakeProcess } from './fake-worker-process';
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
 
+// Absolute on the OS the tests run on: `/docs` on macOS, `C:\docs` on Windows.
+const DOCS = resolve('/docs');
+const MISSING = resolve('/missing');
+const BIG = resolve('/big');
+const HOME = resolve('/Users/kim');
+
 const job = (id: string, status: IndexJob['status'] = 'waiting'): IndexJob => ({
   id,
-  rootPath: '/docs',
+  rootPath: DOCS,
   status,
   total: 0,
   done: 0,
@@ -37,6 +45,7 @@ function setup() {
     },
     worker,
     (channel, payload) => broadcasts.push([channel, payload]),
+    { platform: process.platform, home: HOME },
   );
 
   /** Calls a handler the way ipcRenderer.invoke would. */
@@ -70,10 +79,12 @@ describe('search scope job calls in main', () => {
     expect([...handlers.keys()].sort()).toEqual(
       [
         IPC.searchScope.include,
+        IPC.searchScope.exclude,
         IPC.searchScope.refresh,
         IPC.searchScope.cancelJob,
         IPC.searchScope.confirmJob,
         IPC.searchScope.jobs,
+        IPC.searchScope.includedItems,
       ].sort(),
     );
   });
@@ -96,10 +107,8 @@ describe('search scope job calls in main', () => {
 
   it('sends a valid include to the worker and remembers the job it returns', async () => {
     const { invoke, answer, processes, mirror } = setup();
-    const reply = invoke(IPC.searchScope.include, '/docs');
-    expect(processes[0]?.sent).toEqual([
-      { type: 'request', id: 1, method: 'include', path: '/docs' },
-    ]);
+    const reply = invoke(IPC.searchScope.include, DOCS);
+    expect(processes[0]?.sent).toEqual([{ type: 'request', id: 1, method: 'include', path: DOCS }]);
     answer({ ok: true, value: job('a') });
     await expect(reply).resolves.toEqual({ ok: true, value: job('a') });
     expect(mirror.has('a')).toBe(true);
@@ -107,11 +116,11 @@ describe('search scope job calls in main', () => {
 
   it('passes worker errors through unchanged', async () => {
     const { invoke, answer } = setup();
-    const reply = invoke(IPC.searchScope.include, '/missing');
-    answer({ ok: false, error: { code: 'not-found', message: '/missing does not exist.' } });
+    const reply = invoke(IPC.searchScope.include, MISSING);
+    answer({ ok: false, error: { code: 'not-found', message: `${MISSING} does not exist.` } });
     await expect(reply).resolves.toEqual({
       ok: false,
-      error: { code: 'not-found', message: '/missing does not exist.' },
+      error: { code: 'not-found', message: `${MISSING} does not exist.` },
     });
   });
 
@@ -158,7 +167,7 @@ describe('search scope job calls in main', () => {
 
   it('confirms and cancels live jobs through the worker', async () => {
     const { invoke, answer, event, processes } = setup();
-    const included = invoke(IPC.searchScope.include, '/big');
+    const included = invoke(IPC.searchScope.include, BIG);
     answer({ ok: true, value: job('a') });
     await included;
     event({ type: 'confirmation-required', jobId: 'a', total: 2500 });
@@ -176,7 +185,7 @@ describe('search scope job calls in main', () => {
 
   it('settles calls on finished jobs in main without waking the worker', async () => {
     const { invoke, answer, event, processes } = setup();
-    const included = invoke(IPC.searchScope.include, '/docs');
+    const included = invoke(IPC.searchScope.include, DOCS);
     answer({ ok: true, value: job('a') });
     await included;
     event({ type: 'cancelled', jobId: 'a' });
@@ -198,7 +207,7 @@ describe('search scope job calls in main', () => {
   it('fails live jobs and tells the windows when the worker crashes', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { invoke, answer, event, processes, broadcasts } = setup();
-    const included = invoke(IPC.searchScope.include, '/docs');
+    const included = invoke(IPC.searchScope.include, DOCS);
     answer({ ok: true, value: job('a') });
     await included;
     event({ type: 'scan-started', jobId: 'a' });
@@ -215,7 +224,7 @@ describe('search scope job calls in main', () => {
 
   it('does not fail jobs when the worker exits after going idle', async () => {
     const { invoke, answer, event, processes, broadcasts } = setup();
-    const included = invoke(IPC.searchScope.include, '/docs');
+    const included = invoke(IPC.searchScope.include, DOCS);
     answer({ ok: true, value: job('a') });
     await included;
     event({ type: 'published', jobId: 'a', indexVersion: 1 });
@@ -224,5 +233,84 @@ describe('search scope job calls in main', () => {
     processes[0]?.send({ type: 'idle' });
     processes[0]?.exit(0);
     expect(broadcasts).toHaveLength(before);
+  });
+});
+
+describe('search scope entries in main (AIF-34)', () => {
+  it('rejects an item in the trash with invalid-input without starting a job or the worker', async () => {
+    const { invoke, processes } = setup();
+    // macOS: `~/.Trash`. Windows: `<drive>:\$Recycle.Bin`. Also after `..` is resolved.
+    const inTrash =
+      process.platform === 'win32'
+        ? [
+            'C:\\$Recycle.Bin\\S-1-5-21\\메모.md',
+            'D:\\$RECYCLE.BIN',
+            'C:\\Users\\..\\$Recycle.Bin\\x',
+          ]
+        : [`${HOME}/.Trash/메모.md`, `${HOME}/.Trash`, `${HOME}/Documents/../.Trash/x`];
+    for (const path of inTrash)
+      await expect(invoke(IPC.searchScope.include, path), path).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'invalid-input' },
+      });
+    // No include request reached the worker, so the scope entries are unchanged.
+    expect(processes).toHaveLength(0);
+    await expect(invoke(IPC.searchScope.jobs)).resolves.toEqual({ ok: true, value: [] });
+  });
+
+  it('rejects relative paths in include and exclude without starting the worker', async () => {
+    const { invoke, processes } = setup();
+    const relative =
+      process.platform === 'win32' ? ['C:a', '\\a', 'docs\\a.md', '..'] : ['docs/a.md', '..', '.'];
+    for (const path of relative)
+      for (const channel of [IPC.searchScope.include, IPC.searchScope.exclude])
+        await expect(invoke(channel, path), `${channel} ${path}`).resolves.toMatchObject({
+          ok: false,
+          error: { code: 'invalid-input' },
+        });
+    expect(processes).toHaveLength(0);
+  });
+
+  it('sends the normalized path to the worker', async () => {
+    const { invoke, answer, processes } = setup();
+    const reply = invoke(IPC.searchScope.include, resolve('/docs/sub/..'));
+    expect(processes[0]?.sent.at(-1)).toMatchObject({ method: 'include', path: DOCS });
+    answer({ ok: true, value: job('a') });
+    await reply;
+  });
+
+  it('forwards exclude and includedItems to the worker', async () => {
+    const { invoke, answer, processes } = setup();
+    const excluded = invoke(IPC.searchScope.exclude, DOCS);
+    expect(processes[0]?.sent.at(-1)).toMatchObject({ method: 'exclude', path: DOCS });
+    answer({ ok: true, value: null });
+    await expect(excluded).resolves.toEqual({ ok: true, value: null });
+
+    const items = [{ path: BIG, excludedPaths: [resolve('/big/private')] }];
+    const listed = invoke(IPC.searchScope.includedItems);
+    expect(processes[0]?.sent.at(-1)).toMatchObject({ method: 'includedItems' });
+    answer({ ok: true, value: items });
+    await expect(listed).resolves.toEqual({ ok: true, value: items });
+  });
+
+  it('sends file changes to the worker and remembers the job it queues', async () => {
+    const { answer, processes, mirror } = setup();
+    const change = {
+      type: 'moved' as const,
+      moves: [{ fromPath: resolve('/docs/a.md'), toPath: resolve('/docs/b.md') }],
+    };
+
+    requestScopeUpdate(change);
+    expect(processes[0]?.sent.at(-1)).toMatchObject({ method: 'fileChanged', change });
+    answer({ ok: true, value: job('moved') });
+    await vi.waitFor(() => {
+      expect(mirror.has('moved')).toBe(true);
+    });
+
+    // A change outside the search scope queues nothing.
+    requestScopeUpdate({ type: 'created', paths: [resolve('/elsewhere/c.md')] });
+    answer({ ok: true, value: null });
+    await Promise.resolve();
+    expect(mirror.jobs().map((j) => j.id)).toEqual(['moved']);
   });
 });

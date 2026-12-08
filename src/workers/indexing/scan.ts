@@ -18,6 +18,11 @@ export interface Unreachable {
   /** Known when the item itself could be checked but not its contents. */
   key?: string;
   reason: SkipReason;
+  /**
+   * The walk root itself does not exist (`ENOENT`). The engine then decides
+   * whether it was deleted or its drive was disconnected.
+   */
+  missing?: boolean;
 }
 
 export interface WalkResult {
@@ -35,28 +40,19 @@ interface WalkOptions {
   inScope: (path: string) => boolean;
   /** Whether the user included a path directly. Such a hidden item is walked, not skipped. */
   included: (path: string) => boolean;
+  /** Whether a path is the OS trash or inside it (`src/shared/trash.ts`). */
+  inTrash: (path: string) => boolean;
   signal: AbortSignal;
 }
 
-/** Trash folders on macOS (`.Trash`, `.Trashes`) and Windows. */
-const TRASH = new Set(['.trash', '.trashes', '$recycle.bin', 'recycler']);
-
-/**
- * Whether the scan skips an item with this name inside an included folder:
- * hidden items (names starting with a dot) and trash folders.
- */
-export function isSkippedName(name: string): boolean {
-  return name.startsWith('.') || TRASH.has(name.toLowerCase());
-}
-
-/** Whether a path is a trash folder or inside one. Items there cannot join the search scope. */
-export function isInTrash(path: string): boolean {
-  return path.split(/[/\\]/).some((part) => TRASH.has(part.toLowerCase()));
+/** Whether a name is hidden: it starts with a dot. The scan skips hidden items inside an included folder. */
+export function isHiddenName(name: string): boolean {
+  return name.startsWith('.');
 }
 
 /**
  * Walks the given roots recursively without following symbolic links. Hidden
- * items (names starting with a dot), trash folders, and paths outside the scope
+ * items (names starting with a dot), the OS trash, and paths outside the scope
  * are skipped. A root itself, or a hidden item the user included directly, is
  * walked even though it is hidden.
  */
@@ -79,9 +75,10 @@ export async function walk(roots: string[], options: WalkOptions): Promise<WalkR
       stat = await options.fs.lstat(path);
     } catch (error) {
       const reason = skipReasonOf(error);
+      const missing = (error as { code?: unknown }).code === 'ENOENT';
       // A child that vanished between listing and checking is simply gone.
-      if (!isRoot && (error as { code?: unknown }).code === 'ENOENT') continue;
-      result.unreachable.push({ path, reason });
+      if (!isRoot && missing) continue;
+      result.unreachable.push({ path, reason, ...(missing ? { missing } : {}) });
       continue;
     }
     if (stat.isSymbolicLink || seen.has(stat.key)) continue;
@@ -110,11 +107,10 @@ export async function walk(roots: string[], options: WalkOptions): Promise<WalkR
       continue;
     }
     const children = names
-      .filter((name) => !TRASH.has(name.toLowerCase()))
       .map((name) => ({ name, child: options.join(path, name) }))
-      .filter(({ name, child }) => !name.startsWith('.') || options.included(child))
+      .filter(({ name, child }) => !isHiddenName(name) || options.included(child))
       .map(({ child }) => child)
-      .filter((child) => options.inScope(child))
+      .filter((child) => !options.inTrash(child) && options.inScope(child))
       .sort()
       .reverse();
     for (const child of children) stack.push({ path: child, isRoot: false });
