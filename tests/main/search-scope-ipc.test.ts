@@ -45,7 +45,8 @@ function setup() {
     },
     worker,
     (channel, payload) => broadcasts.push([channel, payload]),
-    { platform: process.platform, home: HOME },
+    // The app treats every OS other than Windows (such as the Linux CI runner) as macOS.
+    { platform: process.platform === 'win32' ? 'win32' : 'darwin', home: HOME },
   );
 
   /** Calls a handler the way ipcRenderer.invoke would. */
