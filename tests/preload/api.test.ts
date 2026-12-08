@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApi, type IpcRendererLike } from '../../src/preload/api';
 import { IPC } from '../../src/shared/ipc-channels';
+import type { FolderChange } from '../../src/shared/files';
 import type { IndexEvent } from '../../src/shared/search-scope';
 
 type Listener = (event: unknown, payload: unknown) => void;
@@ -29,6 +30,7 @@ function fakeIpc() {
 }
 
 const EVENT_CHANNELS = new Set<string>([
+  IPC.files.folderChanged,
   IPC.searchScope.event,
   IPC.assistant.event,
   IPC.models.statusChanged,
@@ -129,5 +131,33 @@ describe('createApi', () => {
 
     expect(listeners.get(IPC.assistant.event)?.size).toBe(1);
     expect(listeners.get(IPC.models.statusChanged)?.size).toBe(1);
+  });
+
+  it('asks main to watch a folder on its own channel', async () => {
+    const { ipc, invoked } = fakeIpc();
+    const api = createApi(ipc, 'darwin');
+
+    await api.files.watchFolder('/Users/me/문서');
+
+    expect(invoked).toEqual([{ channel: 'files:watchFolder', args: ['/Users/me/문서'] }]);
+  });
+
+  it('delivers folder changes, and the unsubscribe removes only that renderer listener', () => {
+    const { ipc, emit, invoked, listeners } = fakeIpc();
+    const api = createApi(ipc, 'darwin');
+    const first: FolderChange[] = [];
+    const second: FolderChange[] = [];
+
+    const unsubscribe = api.files.onFolderChanged((change) => first.push(change));
+    api.files.onFolderChanged((change) => second.push(change));
+    emit(IPC.files.folderChanged, { path: '/Users/me/문서' });
+    unsubscribe();
+    emit(IPC.files.folderChanged, { path: '/Users/me/문서' });
+
+    expect(first).toEqual([{ path: '/Users/me/문서' }]);
+    expect(second).toHaveLength(2);
+    expect(listeners.get(IPC.files.folderChanged)?.size).toBe(1);
+    // Nothing goes to main: the watch there ends only with another folder or a closed window.
+    expect(invoked).toEqual([]);
   });
 });

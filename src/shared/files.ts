@@ -35,6 +35,17 @@ export interface FolderListing {
 }
 
 /**
+ * Something changed right inside the watched folder, outside the app or not.
+ * It carries no list of changed items: the renderer reads the whole folder
+ * again. It also arrives once when the watched folder itself is deleted or
+ * moved, after which main stops watching.
+ */
+export interface FolderChange {
+  /** The absolute path of the watched folder, as `watchFolder` received it. */
+  path: string;
+}
+
+/**
  * Which OS location a sidebar place is. Main decides it from the OS location
  * the path came from, never from the name, which changes with the OS language.
  * `desktop`, `documents`, and `downloads` are the default favorites (AIF-15).

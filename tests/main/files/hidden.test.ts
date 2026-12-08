@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -160,6 +161,68 @@ describe.runIf(process.platform === 'win32')('readSystemHiddenNamesWithDir on Wi
       else process.env.DIRCMD = before;
     }
   });
+
+  // Turning delayed expansion on for every cmd changes the user's registry, so
+  // only the CI runner does it. With it on, `!` in a path is variable syntax.
+  it.runIf(Boolean(process.env.CI))(
+    'reads a folder with ! in its name when the registry turns delayed expansion on',
+    async () => {
+      const key = 'HKCU\\Software\\Microsoft\\Command Processor';
+      const query = () => {
+        try {
+          return execFileSync('reg', ['query', key, '/v', 'DelayedExpansion'], {
+            encoding: 'utf8',
+          });
+        } catch {
+          return undefined;
+        }
+      };
+      const before = query()?.match(/REG_DWORD\s+0x([0-9a-f]+)/i)?.[1];
+      execFileSync('reg', [
+        'add',
+        key,
+        '/v',
+        'DelayedExpansion',
+        '/t',
+        'REG_DWORD',
+        '/d',
+        '1',
+        '/f',
+      ]);
+      try {
+        // The setting took effect: a plain cmd expands !OS!.
+        expect(
+          execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', 'echo !OS!'], {
+            encoding: 'utf8',
+          }).trim(),
+        ).toBe('Windows_NT');
+
+        const folder = join(root, '놀람! 문서!');
+        await mkdir(folder);
+        await writeFile(join(folder, 'desktop.ini'), '');
+        setAttributes(join(folder, 'desktop.ini'), '+h', '+s');
+
+        await expect(readSystemHiddenNamesWithDir([folder])).resolves.toEqual([
+          new Set(['desktop.ini']),
+        ]);
+      } finally {
+        if (before === undefined)
+          execFileSync('reg', ['delete', key, '/v', 'DelayedExpansion', '/f']);
+        else
+          execFileSync('reg', [
+            'add',
+            key,
+            '/v',
+            'DelayedExpansion',
+            '/t',
+            'REG_DWORD',
+            '/d',
+            String(parseInt(before, 16)),
+            '/f',
+          ]);
+      }
+    },
+  );
 
   it('reports no system items for a folder it cannot read, without failing', async () => {
     const gone = join(root, 'gone');

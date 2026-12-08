@@ -41,6 +41,8 @@ export function createApi(ipc: IpcRendererLike, nodePlatform: string): AiFinderA
       sidebarPlaces: call(IPC.files.sidebarPlaces),
       startFolder: call(IPC.files.startFolder),
       listFolder: call(IPC.files.listFolder),
+      watchFolder: call(IPC.files.watchFolder),
+      onFolderChanged: (listener) => subscribe(IPC.files.folderChanged, listener),
       readText: call(IPC.files.readText),
       writeText: call(IPC.files.writeText),
       copy: call(IPC.files.copy),
