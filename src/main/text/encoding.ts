@@ -99,8 +99,10 @@ let eucKrTable: Map<string, number> | undefined;
  * The EUC-KR encoder: the exact inverse of this runtime's EUC-KR decoder,
  * built once from every one- and two-byte sequence it accepts (about 8,500, a
  * few milliseconds). Building it from the decoder keeps reading and saving
- * consistent, including bytes the WHATWG table leaves out but ICU accepts,
- * such as 0x80.
+ * consistent where runtimes differ: Node's ICU accepts 0x80 and the
+ * user-defined rows (0xC9, 0xFE) that Electron's main process, following the
+ * WHATWG table, refuses. A file with them opens in neither the editor nor the
+ * search under Electron.
  */
 function eucKrCodes(): Map<string, number> {
   if (eucKrTable) return eucKrTable;

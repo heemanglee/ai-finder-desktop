@@ -65,11 +65,19 @@ describe('encodeText', () => {
       bytes([0xef, 0xbb, 0xbf], 'BOM 메모\n'),
       Uint8Array.from([0xff, 0xfe, ...Buffer.from('메모\r\n😀', 'utf16le')]),
       Uint8Array.from([0xfe, 0xff, ...Buffer.from('메모\n', 'utf16le').swap16()]),
-      bytes(KOREAN_EUC_KR, '\r\n', [0x80], ' ', [0xc9, 0xa1]),
+      bytes(KOREAN_EUC_KR, '\r\n', 'ASCII ', [0xb0, 0xa1]), // 가
       bytes('old Mac\rline\r'),
       bytes('NUL\u0000 and NFD 한'.normalize('NFD')),
     ];
     for (const file of files) expect(roundTrip(file)).toEqual(file);
+  });
+
+  it('either gives back the same bytes or refuses bytes the runtimes decode differently', () => {
+    // Node's ICU reads 0x80 and the user-defined rows; Electron (WHATWG) refuses them.
+    for (const file of [bytes('A', [0x80], 'B'), bytes([0xc9, 0xa1]), bytes([0xfe, 0xa1])]) {
+      const decoded = decodeText(file);
+      if (decoded) expect(encodeText(decoded.text, decoded.format).bytes).toEqual(file);
+    }
   });
 
   it('encodes every EUC-KR character back to its own bytes', () => {
