@@ -1,0 +1,80 @@
+name: Package
+
+# Builds the MVP 1 installers on a runner of each target OS, so the native modules
+# (better-sqlite3, sqlite-vec, node-llama-cpp) are never built on one OS for another.
+# Run it by hand from the Actions tab. Pull requests run it only when they change the
+# packaging itself, because a workflow_dispatch workflow can be started only after it
+# is on the default branch. Nothing is signed, notarized, or published as a release
+# (MVP specification, "설치본 서명과 만드는 곳").
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/package.yml
+      - electron-builder.config.ts
+      - playwright.package.config.ts
+      - tests/package/**
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Installer for ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64
+            os: macos-latest
+            artifact: ai-finder-mac-arm64
+            installer: dist/*.dmg
+          - name: Windows x64
+            os: windows-latest
+            artifact: ai-finder-win-x64
+            installer: dist/*.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Build the installer
+        run: npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
+          retention-days: 30
+
+      # Install from the installer into a temporary folder and check the installed app.
+      - name: Install the app from the dmg
+        if: runner.os == 'macOS'
+        run: |
+          mount="$RUNNER_TEMP/dmg"
+          installed="$RUNNER_TEMP/installed"
+          mkdir -p "$installed"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" dist/*.dmg
+          cp -R "$mount/AI Finder.app" "$installed/"
+          hdiutil detach "$mount"
+          echo "AIF_APP_EXECUTABLE=$installed/AI Finder.app/Contents/MacOS/AI Finder" >> "$GITHUB_ENV"
+      - name: Install the app with the nsis installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist -Filter *.exe | Select-Object -First 1
+          $target = Join-Path $env:RUNNER_TEMP 'installed'
+          Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$target" -Wait
+          $exe = Get-ChildItem $target, "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'AI Finder.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'The installer did not install AI Finder.exe.' }
+          "AIF_APP_EXECUTABLE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Check the installed app
+        run: npm run test:package
