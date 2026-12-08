@@ -80,6 +80,9 @@ function dirEnvironment(folders: readonly string[]): NodeJS.ProcessEnv {
  * - Paths go in through environment variables, so `%`, `&`, `^`, and
  *   parentheses in a path are not read as `cmd` syntax. A variable's value is
  *   not expanded again, and the quotes keep `&` and the rest literal.
+ * - `/v:off` turns delayed expansion off even when the registry turns it on
+ *   for every `cmd` (`DelayedExpansion`). With it on, a `!` in a path would be
+ *   read as `!variable!` syntax and the folder's read would fail.
  * - `dir` exits with an error when a folder has no such items or cannot be
  *   read. That folder simply has none, so the exit code is ignored.
  * - A process that cannot start, times out, writes too much, or writes
@@ -98,7 +101,7 @@ export function readSystemHiddenNamesWithDir(
   return new Promise((resolve) => {
     const child = spawn(
       process.env.ComSpec ?? 'cmd.exe',
-      ['/d', '/u', '/s', '/c', `"${command}"`],
+      ['/d', '/u', '/v:off', '/s', '/c', `"${command}"`],
       {
         env: dirEnvironment(folders),
         // `cmd` would show a console window from the app otherwise.
