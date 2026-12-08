@@ -72,6 +72,26 @@ The main process opens one 1280 × 800 window and starts the indexing worker as 
 
 Main starts the worker on the first search scope request, not at launch. The worker exits after three minutes without a queued job, which unloads the embedding model, and the next request starts it again. Main answers `searchScope.jobs()` from its own copy of the jobs, so the list stays available while the worker is down.
 
+## Installers
+
+MVP 1 ships a macOS ARM64 dmg and a Windows x64 nsis installer, built with electron-builder from `electron-builder.config.ts`.
+
+| Command                                         | What it does                                                                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run package`                               | Runs `npm run build:check`, which builds with the IPC preload and fails if mock preload code is left in, then builds the installer for the current OS into `dist/`                         |
+| `AIF_APP_EXECUTABLE=<app> npm run test:package` | Checks an installed app: it lists a folder through main, runs a search scope job that loads the three native modules, keeps them outside `app.asar`, and has the macOS folder access texts |
+
+Build each installer on its own OS, because the native modules are not built on one OS for another. The **Package** workflow (`.github/workflows/package.yml`) does this on a macOS ARM64 and a Windows x64 runner: start it from the Actions tab (**Run workflow**), and download `ai-finder-mac-arm64` and `ai-finder-win-x64` from the run's artifacts. It also installs each installer into a temporary folder and runs `npm run test:package`. Pull requests run it only when they change the packaging files. No GitHub release is published and the app does not update itself.
+
+`better-sqlite3`, `sqlite-vec`, and `node-llama-cpp` with its llama.cpp binaries (Metal on macOS, Vulkan and CPU on Windows) are unpacked next to `app.asar` in `app.asar.unpacked`, because the OS loads them from a real file. The models are not in the installer: the app downloads them on first use. `AIF_MODEL_PATH=<KURE-v1-Q8_0.gguf>` makes `npm run test:package` embed the documents with the real model; without it, a stand-in model file makes the job stop right after node-llama-cpp loads.
+
+### Opening the app for the first time
+
+The installers are not signed with a developer certificate or notarized, so the OS warns on first launch. The macOS app has only an ad-hoc signature, which Apple Silicon requires to run it.
+
+- **macOS**: Open the dmg and drag **AI Finder** to Applications. When you open it, macOS says it cannot verify the developer. Close the message, open **System Settings → Privacy & Security** (시스템 설정 → 개인정보 보호 및 보안), choose **Open Anyway** (그래도 열기) next to the AI Finder message, and confirm with **Open** (열기). Later launches open normally. When you first open Desktop, Documents, or Downloads, macOS asks for access to the folder.
+- **Windows**: Run `AI Finder-Setup-<version>-win-x64.exe`. When Microsoft Defender SmartScreen says it protected your PC, choose **More info** (추가 정보) and then **Run anyway** (실행). The installer installs the app for the current user and opens it.
+
 ## Development status
 
 The app skeleton, build scripts, and check tooling are in place. The preload API contract is defined in `src/shared/`. The renderer draws the window frame with styles ported from the prototype and shows the first folder read-only: sidebar places, folder name, summary bar, list view with search state marks, and path bar. Sorting, selection, the other views, and the panel come with later tickets. The project MVP specification defines the requirements and acceptance criteria for implementation.

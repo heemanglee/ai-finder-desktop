@@ -45,6 +45,13 @@
 - 모델 파일은 설치본에 넣지 않고 검색 기능 첫 사용 때 앱 데이터 폴더에 내려받아 SHA-256으로 검증한다. 모델이 없어도 파일 탐색과 파일 작업은 동작해야 한다.
 - 모델은 필요할 때만 올리고, 쓰지 않으면 모델을 실행하는 프로세스를 종료해 내린다.
 
+## 설치본
+
+- 설치본 설정은 `electron-builder.config.ts`, 만드는 곳은 `.github/workflows/package.yml`(OS별 러너, 손으로 실행)이다. `npm run package`는 `build:check`로 mock 없는 IPC preload 빌드를 확인한 뒤 현재 OS 설치본을 `dist/`에 만든다.
+- 네이티브 모듈과 플랫폼 바이너리는 `asarUnpack`으로 `app.asar.unpacked`에 둔다. 새 네이티브 의존성을 더하면 `NATIVE_MODULES`에 넣는다.
+- Electron은 `.node` 애드온의 `require`만 `app.asar.unpacked`로 돌려준다. SQLite `loadExtension`처럼 파일 경로를 OS에 직접 넘기는 코드는 `src/workers/indexing/unpacked-path.ts`의 `unpackedPath`를 거친다. 개발 실행과 단위 테스트에서는 드러나지 않고 설치한 앱에서만 실패한다.
+- 설치본을 바꾸면 설치한 앱으로 `AIF_APP_EXECUTABLE=<실행 파일> npm run test:package`를 실행한다. macOS 확인은 dmg를 임시 폴더에 풀어서 하고 `/Applications`에 설치하지 않는다.
+
 ## 작업 티켓
 
 - 티켓을 시작하기 전에 본문의 범위, 완료 조건, "정해진 전제", blocked by 관계를 확인한다.

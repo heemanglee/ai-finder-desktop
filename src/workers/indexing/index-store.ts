@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
+import { unpackedPath } from './unpacked-path';
 
 /**
  * Local index of document text and embeddings (AIF-9 verification).
@@ -109,7 +110,7 @@ export class IndexStore {
     this.db = new Database(filename);
     this.separator = separator;
     this.dimensions = dimensions;
-    sqliteVec.load(this.db);
+    this.db.loadExtension(unpackedPath(sqliteVec.getLoadablePath()));
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('foreign_keys = ON');
     this.createSchema();
