@@ -31,6 +31,8 @@ export function ColumnView({ view }: { view: FolderView }) {
   const loadColumns = useViewStore((state) => state.loadColumns);
   const { select, open } = useViewStore.getState();
   const wrap = useRef<HTMLDivElement>(null);
+  // The folder → opened, whose column takes the keyboard focus once it is drawn.
+  const entered = useRef<string | null>(null);
 
   const current = view.folder.path;
   const chain = columnFolders(current, home);
@@ -53,6 +55,22 @@ export function ColumnView({ view }: { view: FolderView }) {
   useLayoutEffect(() => {
     if (wrap.current) wrap.current.scrollLeft = wrap.current.scrollWidth;
   }, [current, previewed, upperKey]);
+
+  // After →, the first item of the new column takes the focus so ↓ and ↑ go on
+  // working, or the column itself when the folder is empty.
+  useLayoutEffect(() => {
+    const target = entered.current;
+    entered.current = null;
+    if (target !== current) return;
+    const column = wrap.current?.querySelector<HTMLElement>(CURRENT_COLUMN);
+    const first = column?.querySelector<HTMLElement>('[data-path]');
+    (first ?? column)?.focus({ preventScroll: true });
+  }, [current]);
+
+  const enter = (folder: FileEntry) => {
+    entered.current = folder.path;
+    void openFolder(folder.path);
+  };
 
   const onClick = (entry: FileEntry, folderPath: string) => {
     if (entry.kind === 'folder') void openFolder(entry.path);
@@ -77,7 +95,17 @@ export function ColumnView({ view }: { view: FolderView }) {
         const listing = last ? view : (columns[step.path] ?? EMPTY);
         const next = chain[index + 1]?.path;
         return (
-          <ul key={step.path} className="column" aria-label={step.name}>
+          <ul
+            key={step.path}
+            className="column"
+            aria-label={step.name}
+            tabIndex={last ? -1 : undefined}
+            onKeyDown={(event) => {
+              // An empty open column holds the focus itself, and ← leaves it.
+              if (event.target !== event.currentTarget || hasCommandKey(event)) return;
+              if (event.key === 'ArrowLeft') void leave();
+            }}
+          >
             {sortEntries(listing.entries, sort).map((entry) => {
               const props = itemProps(entry, CURRENT_COLUMN);
               const classes = ['column-item'];
@@ -98,8 +126,7 @@ export function ColumnView({ view }: { view: FolderView }) {
                     else if (event.key === 'ArrowDown') moveBy(1, event, CURRENT_COLUMN);
                     else if (event.key === 'ArrowUp') moveBy(-1, event, CURRENT_COLUMN);
                     else if (event.key === 'ArrowLeft') void leave();
-                    else if (event.key === 'ArrowRight' && entry.kind === 'folder')
-                      void openFolder(entry.path);
+                    else if (event.key === 'ArrowRight' && entry.kind === 'folder') enter(entry);
                   }}
                 >
                   <FileIcon name={entry.name} kind={entry.kind} size={16} />

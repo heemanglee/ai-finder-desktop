@@ -72,6 +72,27 @@ export function isInside(path: string, folder: string): boolean {
   return path.startsWith(prefix);
 }
 
+/**
+ * The item the gallery stage shows, as `galleryFocus` in the prototype: the
+ * focused item while it is selected, otherwise the item selected last, and the
+ * first item when nothing is selected. ⌘-click moves the focus to an item it
+ * deselects, so the focus alone would show an item that is no longer selected.
+ */
+export function stageEntry<T extends { path: string }>(
+  items: T[],
+  selected: string[],
+  focus: string | null,
+): T | null {
+  const find = (path: string) => items.find((entry) => entry.path === path);
+  const focused = focus !== null && selected.includes(focus) ? find(focus) : undefined;
+  if (focused) return focused;
+  for (const path of [...selected].reverse()) {
+    const entry = find(path);
+    if (entry) return entry;
+  }
+  return items[0] ?? null;
+}
+
 /** Lists a folder with the marks next to its items. The marks are left out if main cannot answer them. */
 async function loadSubfolder(api: AiFinderApi, path: string): Promise<SubfolderListing | null> {
   try {

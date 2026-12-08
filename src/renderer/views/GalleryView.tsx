@@ -1,13 +1,14 @@
 import { FileIcon } from '../FileIcon';
 import { sortEntries } from '../format';
 import type { FolderView } from '../store/browser-store';
-import { useViewStore } from '../store/view-store';
+import { stageEntry, useViewStore } from '../store/view-store';
 import { hasCommandKey, itemProps, moveBy } from './item-events';
 import { PreviewDetails, usePreviewText } from './Preview';
 
 /**
- * The gallery view: a large preview of the item last selected (the first item
- * when none is) on a stage, and a strip of all items below it.
+ * The gallery view: a large preview of a selected item (the first item when
+ * none is) on a stage, and a strip of all items below it. The strip marks the
+ * selected items, which always include the one on the stage.
  */
 export function GalleryView({ view }: { view: FolderView }) {
   const sort = useViewStore((state) => state.sort);
@@ -16,7 +17,7 @@ export function GalleryView({ view }: { view: FolderView }) {
   const open = useViewStore((state) => state.open);
 
   const items = sortEntries(view.entries, sort);
-  const shown = items.find((entry) => entry.path === focus) ?? items[0] ?? null;
+  const shown = stageEntry(items, selected, focus);
   const text = usePreviewText(shown);
   if (!shown) return null;
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockApi } from '../../src/preload/mock';
 import { useBrowserStore } from '../../src/renderer/store/browser-store';
 import { useUiStore } from '../../src/renderer/store/ui-store';
-import { isInside, useViewStore } from '../../src/renderer/store/view-store';
+import { isInside, stageEntry, useViewStore } from '../../src/renderer/store/view-store';
 import type { AiFinderApi } from '../../src/shared/api';
 import type { FileEntry } from '../../src/shared/files';
 
@@ -273,5 +273,52 @@ describe('isInside', () => {
     expect(isInside('/홈/docs2/a.md', '/홈/docs')).toBe(false);
     expect(isInside('C:\\Users\\me', 'C:\\')).toBe(true);
     expect(isInside('/Users', '/')).toBe(true);
+  });
+});
+
+describe('gallery stage', () => {
+  const items = ORDER.map((path) => ({ path }));
+  const stage = () => {
+    const { selected, focus } = useViewStore.getState();
+    return stageEntry(items, selected, focus)?.path;
+  };
+
+  it('shows the first item when nothing is selected', () => {
+    expect(stage()).toBe(DESKTOP);
+    expect(stageEntry([], [], null)).toBeNull();
+  });
+
+  it('shows the item selected last, not one ⌘-click deselected', () => {
+    const { select } = useViewStore.getState();
+    select(README);
+    select(AGENTS, 'toggle');
+    expect(stage()).toBe(AGENTS);
+
+    // ⌘-click deselects AGENTS.md and moves the focus to it.
+    select(AGENTS, 'toggle');
+    expect(useViewStore.getState()).toMatchObject({ selected: [README], focus: AGENTS });
+    expect(stage()).toBe(README);
+
+    select(CLAUDE, 'toggle');
+    select(CLAUDE, 'toggle');
+    select(DOCS, 'toggle');
+    select(DOCS, 'toggle');
+    expect(stage()).toBe(README);
+  });
+
+  it('shows the focused item while it is in the selection', () => {
+    const { select } = useViewStore.getState();
+    select(DOCS);
+    select(CLAUDE, 'range', ORDER);
+    expect(stage()).toBe(CLAUDE);
+    select(DESKTOP, 'range', ORDER);
+    expect(stage()).toBe(DESKTOP);
+  });
+
+  it('falls back to the first item when ⌘-click deselects the last selected item', () => {
+    const { select } = useViewStore.getState();
+    select(README);
+    select(README, 'toggle');
+    expect(stage()).toBe(DESKTOP);
   });
 });

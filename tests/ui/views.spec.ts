@@ -207,6 +207,67 @@ test('gallery view: shows the first item, then the selected one, with the strip 
   await expect(page.locator('#title')).toHaveText('desktop');
 });
 
+test('gallery view: keeps a selected item on the stage when ⌘-click deselects another', async ({
+  page,
+}) => {
+  await viewMode(page, '갤러리 보기').click();
+  const stage = view(page).locator('.stage');
+  const stripItem = (name: string) => page.getByRole('listitem', { name, exact: true });
+
+  await stripItem('README.md').click();
+  await stripItem('AGENTS.md').click({ modifiers: ['Meta'] });
+  await expect(stage.locator('.preview-name')).toHaveText('AGENTS.md');
+  await expect(chosen(page)).toHaveText([/AGENTS\.md$/, /README\.md$/]);
+
+  await stripItem('AGENTS.md').click({ modifiers: ['Meta'] });
+  await expect(stage.locator('.preview-name')).toHaveText('README.md');
+  await expect(chosen(page)).toHaveText([/README\.md$/]);
+
+  // Deselecting the last item shows the first one again, as when nothing was selected.
+  await stripItem('README.md').click({ modifiers: ['Meta'] });
+  await expect(stage.locator('.preview-name')).toHaveText('desktop');
+  await expect(chosen(page)).toHaveText([/desktop$/]);
+});
+
+test('column view: → into a folder focuses its first item, so ↓ and ↑ go on working', async ({
+  page,
+}) => {
+  await viewMode(page, '계층 보기').click();
+  const item = (name: string) =>
+    view(page)
+      .locator('.column-item')
+      .filter({ hasText: new RegExp(`^${name}`) });
+
+  await item('AGENTS.md').click();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#title')).toHaveText('홈');
+  await expect(item('ai-finder')).toBeFocused();
+
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#title')).toHaveText('ai-finder');
+  await expect(item('desktop')).toBeFocused();
+  // Opening a folder clears the selection, so the first ↓ selects the first item.
+  await expect(chosen(page)).toHaveCount(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(item('desktop')).toHaveClass(/chosen/);
+  await page.keyboard.press('ArrowDown');
+  await expect(item('docs')).toHaveClass(/chosen/);
+  await expect(item('docs')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(item('desktop')).toHaveClass(/chosen/);
+
+  // An empty folder's column takes the focus, and ← goes back from it.
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#title')).toHaveText('desktop');
+  await item('tests').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#title')).toHaveText('tests');
+  await expect(view(page).locator('ul.column').last()).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#title')).toHaveText('desktop');
+  await expect(item('tests')).toBeFocused();
+});
+
 // The M3 search scope marks go into this slot next to each name (AIF-35).
 test('keeps the mark slot next to every name in all four views', async ({ page }) => {
   await expect(view(page).locator('tbody tr .mark-slot')).toHaveCount(5);
