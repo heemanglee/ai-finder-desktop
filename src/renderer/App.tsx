@@ -7,7 +7,11 @@ import { shortcutAction } from './shortcuts';
 import { Sidebar } from './Sidebar';
 import { useBrowserStore } from './store/browser-store';
 import { useUiStore } from './store/ui-store';
+import { useViewStore } from './store/view-store';
 import { Toolbar } from './Toolbar';
+
+/** Clicks on these keep the selection: items, buttons, column headers, and the previews. */
+const KEEPS_SELECTION = '[data-path], button, th, .preview-column, .stage';
 
 /**
  * The window frame: sidebar, toolbar, file view, assistant panel, and path bar.
@@ -33,7 +37,8 @@ export function App() {
       const browser = useBrowserStore.getState();
       if (action === 'back') void browser.goBack();
       else if (action === 'forward') void browser.goForward();
-      else void browser.goUp();
+      else if (action === 'up') void browser.goUp();
+      else useUiStore.getState().setViewMode(action.view);
     };
     document.addEventListener('keydown', onKeyDown);
     return () => {
@@ -59,7 +64,15 @@ export function App() {
         <section className="content">
           <Toolbar />
           <div className="body">
-            <article id="browser">
+            {/* A click on empty space clears the selection, as in the prototype. */}
+            <article
+              id="browser"
+              onClick={(event) => {
+                if (event.target instanceof Element && !event.target.closest(KEEPS_SELECTION)) {
+                  useViewStore.getState().clearSelection();
+                }
+              }}
+            >
               <FileView />
             </article>
             <aside id="panel" aria-label="파일 도우미" hidden={!panelOpen}></aside>
