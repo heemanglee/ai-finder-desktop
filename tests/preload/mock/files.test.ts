@@ -31,6 +31,18 @@ describe('mock preload files', () => {
     });
   });
 
+  it('accepts a folder to watch and never reports a change, as nothing changes the sample from outside', async () => {
+    const api = createMockApi();
+    const changes: unknown[] = [];
+
+    const unsubscribe = api.files.onFolderChanged((change) => changes.push(change));
+    await expect(api.files.watchFolder(PROJECT)).resolves.toEqual({ ok: true, value: null });
+    value(await api.files.createFolder(PROJECT, '새 폴더'));
+    unsubscribe();
+
+    expect(changes).toEqual([]);
+  });
+
   it('starts in ai-finder, as the prototype first screen does', async () => {
     const api = createMockApi();
 
