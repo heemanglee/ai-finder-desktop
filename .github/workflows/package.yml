@@ -2,18 +2,12 @@ name: Package
 
 # Builds the MVP 1 installers on a runner of each target OS, so the native modules
 # (better-sqlite3, sqlite-vec, node-llama-cpp) are never built on one OS for another.
-# Run it by hand from the Actions tab. Pull requests run it only when they change the
-# packaging itself, because a workflow_dispatch workflow can be started only after it
-# is on the default branch. Nothing is signed, notarized, or published as a release
-# (MVP specification, "설치본 서명과 만드는 곳").
+# Run it by hand from the Actions tab, or for a branch with
+# `gh workflow run package.yml --ref <branch>`. It does not run on pull requests.
+# The macOS app gets an ad-hoc signature only; nothing is notarized, signed on Windows,
+# or published as a release (MVP specification, "설치본 서명과 만드는 곳").
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/package.yml
-      - electron-builder.config.ts
-      - playwright.package.config.ts
-      - tests/package/**
 
 concurrency:
   group: package-${{ github.ref }}
@@ -48,6 +42,13 @@ jobs:
       - run: npm ci
       - name: Build the installer
         run: npm run package
+        env:
+          # electron-builder skips macOS signing, the ad-hoc signature included, when it
+          # thinks the build is part of a pull request (GITHUB_BASE_REF is set). An app
+          # without that signature is reported as damaged and cannot be opened. Only the
+          # macOS signing step reads this variable. `npm run test:package` checks the
+          # signature of the installed app.
+          CSC_FOR_PULL_REQUEST: ${{ runner.os == 'macOS' && 'true' || 'false' }}
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}

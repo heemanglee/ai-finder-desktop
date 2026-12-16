@@ -2,7 +2,7 @@
 // to the installed app's executable. With AIF_MODEL_PATH set to the KURE-v1 GGUF file,
 // the search scope job runs to the end; without it, a stand-in model file makes the
 // worker load node-llama-cpp's native library and fail only when reading the model.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
@@ -174,4 +174,25 @@ test('Info.plist explains access to the Desktop, Documents, and Downloads folder
     expect(plist[key], key).toEqual(expect.stringContaining('검색 대상'));
     expect(plist[key], key).not.toEqual(expect.stringContaining('인덱싱'));
   }
+});
+
+test('the macOS app carries a complete ad-hoc signature', () => {
+  test.skip(!isMac, 'Only the macOS app is signed (ad hoc).');
+  // electron-builder skips signing when it thinks the build is part of a pull request.
+  // The app then keeps only the linker's signature on the main executable: Identifier
+  // "Electron", Info.plist not bound, and the strict check fails. macOS reports such an
+  // app as damaged, and "Open Anyway" cannot open it.
+  const app = join(dirname(executable), '../..');
+  const verify = spawnSync('codesign', ['--verify', '--deep', '--strict', app], {
+    encoding: 'utf8',
+  });
+  expect(verify.status, verify.stderr).toBe(0);
+
+  // `codesign -dv` writes the signature details to standard error.
+  const details = spawnSync('codesign', ['-dv', app], { encoding: 'utf8' });
+  expect(details.status, details.stderr).toBe(0);
+  expect(details.stderr).toMatch(/^Signature=adhoc$/m);
+  expect(details.stderr).toMatch(/^Identifier=app\.aifinder\.desktop$/m);
+  expect(details.stderr).toMatch(/^Info\.plist entries=\d+$/m);
+  expect(details.stderr).not.toContain('Info.plist=not bound');
 });

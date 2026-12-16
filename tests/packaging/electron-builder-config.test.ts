@@ -6,6 +6,10 @@ import config, { FOLDER_USAGE_DESCRIPTIONS, NATIVE_MODULES } from '../../electro
 const { scripts } = JSON.parse(
   readFileSync(resolve(import.meta.dirname, '../../package.json'), 'utf8'),
 ) as { scripts: Record<string, string> };
+const packageWorkflow = readFileSync(
+  resolve(import.meta.dirname, '../../.github/workflows/package.yml'),
+  'utf8',
+);
 
 describe('installer configuration (AIF-41)', () => {
   it('builds a macOS ARM64 dmg and a Windows x64 nsis installer', () => {
@@ -20,6 +24,15 @@ describe('installer configuration (AIF-41)', () => {
     expect(config.win?.azureSignOptions).toBeUndefined();
     expect(config.publish).toBeNull();
     expect(scripts.package).toContain('--publish never');
+  });
+
+  it('builds the installers only when run by hand, and signs the macOS app even then', () => {
+    const triggers = /^on:\n((?: {2}.*\n)+)/m.exec(packageWorkflow)?.[1];
+    expect(triggers).toBe('  workflow_dispatch:\n');
+    // electron-builder skips macOS signing for builds it takes as part of a pull request.
+    expect(packageWorkflow).toContain(
+      "CSC_FOR_PULL_REQUEST: ${{ runner.os == 'macOS' && 'true' || 'false' }}",
+    );
   });
 
   it('builds the installer from the checked build, which leaves out the mock preload', () => {
