@@ -47,7 +47,11 @@
 
 ## 설치본
 
+- 설치본 설정은 `electron-builder.config.ts`, 만드는 곳은 `.github/workflows/package.yml`(OS별 러너, 손으로 실행)이다. `npm run package`는 `build:check`로 mock 없는 IPC preload 빌드를 확인한 뒤 현재 OS 설치본을 `dist/`에 만든다.
+- 네이티브 모듈과 플랫폼 바이너리는 `asarUnpack`으로 `app.asar.unpacked`에 둔다. 새 네이티브 의존성을 더하면 `NATIVE_MODULES`에 넣는다.
 - Electron은 `.node` 애드온의 `require`만 `app.asar.unpacked`로 돌려준다. SQLite `loadExtension`처럼 파일 경로를 OS에 직접 넘기는 코드는 `src/workers/indexing/unpacked-path.ts`의 `unpackedPath`를 거친다. 개발 실행과 단위 테스트에서는 드러나지 않고 설치한 앱에서만 실패한다.
+- macOS 앱은 ad-hoc 서명이 온전해야 열린다. electron-builder는 PR 빌드(`GITHUB_BASE_REF`가 있으면)에서 서명을 건너뛰고, 그 앱은 "손상되었기 때문에 열 수 없습니다"로 막혀 "그래도 열기"로도 열 수 없다. 패키징 워크플로는 `workflow_dispatch`로만 돌리고 macOS 빌드에 `CSC_FOR_PULL_REQUEST=true`를 둔다. `test:package`가 `codesign --verify --deep --strict`와 `Signature=adhoc`, `Info.plist` 결합을 확인한다.
+- 설치본을 바꾸면 설치한 앱으로 `AIF_APP_EXECUTABLE=<실행 파일> npm run test:package`를 실행한다. macOS 확인은 dmg를 임시 폴더에 풀어서 하고 `/Applications`에 설치하지 않는다.
 
 ## 작업 티켓
 

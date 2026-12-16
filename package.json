@@ -1,6 +1,8 @@
 {
   "name": "ai-finder-desktop",
   "version": "0.0.0",
+  "description": "AI Finder desktop app for macOS and Windows",
+  "author": "AI Finder",
   "private": true,
   "type": "module",
   "engines": {
@@ -21,6 +23,8 @@
     "test": "vitest run --passWithNoTests",
     "test:ui": "playwright test",
     "test:electron": "electron-vite build && playwright test -c playwright.electron.config.ts",
+    "package": "npm run build:check && electron-builder --config electron-builder.config.ts --publish never",
+    "test:package": "playwright test -c playwright.package.config.ts",
     "visual": "node scripts/visual-check.mjs",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run deps:check && npm run unused && npm test && npm run build:check && npm run test:ui",
     "prepare": "husky"
@@ -42,6 +46,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "dependency-cruiser": "^18.9.0",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
