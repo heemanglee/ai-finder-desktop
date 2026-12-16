@@ -38,12 +38,52 @@ export function dateLabel(entry: FileEntry): string {
   return `${String(date.getFullYear())}년 ${String(date.getMonth() + 1)}월 ${String(date.getDate())}일`;
 }
 
-/** Folders first, then by name in Korean order with numbers compared by value. */
-export function sortEntries(entries: FileEntry[]): FileEntry[] {
+/** The list view columns a folder can be sorted by, in header order. */
+export type SortKey = 'name' | 'date' | 'size' | 'kind';
+
+export interface SortOrder {
+  key: SortKey;
+  direction: 'ascending' | 'descending';
+  /**
+   * Whether the user picked a column. Until then folders come first (MVP spec):
+   * after that, folders and files are sorted together, as in the prototype.
+   */
+  chosen: boolean;
+}
+
+/** Folders first, then by name. The order a folder opens in. */
+export const DEFAULT_SORT: SortOrder = { key: 'name', direction: 'ascending', chosen: false };
+
+const byName = (a: FileEntry, b: FileEntry) =>
+  a.name.localeCompare(b.name, 'ko', { numeric: true });
+
+const COMPARE: Record<SortKey, (a: FileEntry, b: FileEntry) => number> = {
+  name: byName,
+  date: (a, b) => Date.parse(a.modifiedAt) - Date.parse(b.modifiedAt),
+  size: (a, b) => a.size - b.size,
+  kind: (a, b) => kindLabel(a).localeCompare(kindLabel(b), 'ko', { numeric: true }),
+};
+
+/**
+ * Sorts by the chosen column in Korean order, numbers compared by value. Items
+ * that tie keep name order whatever the direction, so equal dates stay readable.
+ */
+export function sortEntries(entries: FileEntry[], order: SortOrder = DEFAULT_SORT): FileEntry[] {
+  const sign = order.direction === 'ascending' ? 1 : -1;
   return [...entries].sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-    return a.name.localeCompare(b.name, 'ko', { numeric: true });
+    if (!order.chosen && a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+    return sign * COMPARE[order.key](a, b) || byName(a, b);
   });
+}
+
+const EDITABLE = new Set(['md', 'html', 'css', 'js', 'txt']);
+
+/**
+ * Whether double-clicking the file opens the app's editor. Other files open in
+ * quick look (screen contract "선택과 열기").
+ */
+export function isEditable(name: string): boolean {
+  return EDITABLE.has(extension(name));
 }
 
 /**
@@ -60,4 +100,27 @@ export function pathSteps(path: string): { name: string; path: string }[] {
     const driveRoot = index === 0 && separator === '\\' && name.endsWith(':');
     return [{ name, path: driveRoot ? `${stepPath}\\` : stepPath }];
   });
+}
+
+/**
+ * The folders the column view shows, one column each, down to `path`. Columns
+ * start at the home folder when `path` is inside it, as the prototype starts at
+ * 홈, so the real app shows no `/` or `Users` column. Elsewhere they start at
+ * the top step.
+ */
+export function columnFolders(
+  path: string,
+  homePath: string | undefined,
+): { name: string; path: string }[] {
+  const steps = pathSteps(path);
+  const home = steps.findIndex((step) => step.path === homePath);
+  return steps.slice(Math.max(home, 0));
+}
+
+/** The folders that hold an item, for the preview's "위치" line: `홈 › ai-finder`. */
+export function locationLabel(path: string): string {
+  return pathSteps(path)
+    .slice(0, -1)
+    .map((step) => step.name)
+    .join(' › ');
 }
