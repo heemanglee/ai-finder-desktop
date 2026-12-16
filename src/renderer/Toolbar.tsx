@@ -4,6 +4,7 @@ import { shortcutLabel } from './shortcuts';
 import { useBrowserStore } from './store/browser-store';
 import { useUiStore, type ViewMode } from './store/ui-store';
 
+// In toolbar order, which is also the order of the ⌘1~⌘4 keys (shortcuts.ts).
 const VIEW_MODES: { mode: ViewMode; label: string; icon: IconName }[] = [
   { mode: 'icons', label: '아이콘 보기', icon: 'view-icons' },
   { mode: 'list', label: '목록 보기', icon: 'view-list' },
@@ -54,7 +55,7 @@ export function Toolbar() {
         {title}
       </strong>
       <div id="views" className="capsule views" role="radiogroup" aria-label="보기 방식">
-        {VIEW_MODES.map(({ mode, label, icon }) => (
+        {VIEW_MODES.map(({ mode, label, icon }, index) => (
           <button
             key={mode}
             type="button"
@@ -62,7 +63,7 @@ export function Toolbar() {
             role="radio"
             aria-checked={viewMode === mode}
             aria-label={label}
-            title={label}
+            title={`${label} (${shortcutLabel(String(index + 1), platform)})`}
             onClick={() => {
               setViewMode(mode);
             }}
