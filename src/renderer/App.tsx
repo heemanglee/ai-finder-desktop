@@ -22,6 +22,15 @@ export function App() {
     void start();
   }, [start]);
 
+  // Main reports changes made outside the app in the folder now open.
+  useEffect(
+    () =>
+      aiFinder().files.onFolderChanged((change) => {
+        void useBrowserStore.getState().folderChanged(change.path);
+      }),
+    [],
+  );
+
   useEffect(() => {
     const { platform } = aiFinder();
     const onKeyDown = (event: KeyboardEvent) => {

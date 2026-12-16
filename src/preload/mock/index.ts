@@ -82,6 +82,9 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
         ),
       startFolder: () => resolve(ok(startFolderOf(sample))),
       listFolder: (path) => resolve(files.listFolder(path)),
+      // Nothing changes the sample folders from outside the app, so no change event ever comes.
+      watchFolder: () => resolve(ok(null)),
+      onFolderChanged: () => () => undefined,
       readText: (path) => resolve(files.readText(path)),
       writeText: (file) => resolve(files.writeText(file)),
       copy: (request) => resolve(files.copy(request)),
