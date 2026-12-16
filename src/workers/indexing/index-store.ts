@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
+import type { IncludedItem } from '../../shared/search-scope';
 
 /**
  * Local index of document text and embeddings (AIF-9 verification).
@@ -227,7 +228,7 @@ export class IndexStore {
     if (path === null)
       return this.db.prepare(`SELECT ${LIVE_COLUMNS} FROM files`).all() as LiveFile[];
     const target = this.trimSeparator(path);
-    const prefix = target + this.separator;
+    const prefix = this.folderPrefix(target);
     return this.db
       .prepare(`SELECT ${LIVE_COLUMNS} FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?`)
       .all(target, prefix, prefix) as LiveFile[];
@@ -244,7 +245,7 @@ export class IndexStore {
     if (path === null)
       return this.db.prepare(`SELECT ${SKIP_COLUMNS} FROM skipped_files`).all() as SkipRecord[];
     const target = this.trimSeparator(path);
-    const prefix = target + this.separator;
+    const prefix = this.folderPrefix(target);
     return this.db
       .prepare(
         `SELECT ${SKIP_COLUMNS} FROM skipped_files WHERE path = ? OR substr(path, 1, length(?)) = ?`,
@@ -306,9 +307,14 @@ export class IndexStore {
       .run(jobId, record.fileKey, record.path, record.size, record.modifiedMs, record.reason);
   }
 
-  /** Makes a job's staged rows searchable in one transaction and returns the new index version. */
-  publish(jobId: string): number {
+  /**
+   * Makes a job's staged rows searchable in one transaction and returns the new
+   * index version. `deletedRoots` are included items the job found deleted:
+   * their include entries, and those under them, go in the same transaction.
+   */
+  publish(jobId: string, deletedRoots: string[] = []): number {
     return this.db.transaction(() => {
+      for (const root of deletedRoots) this.dropIncludesUnder(this.trimSeparator(root));
       const changes = this.db
         .prepare(
           `SELECT file_key, kind, new_path, new_file_key, size, modified_ms, reason
@@ -404,6 +410,41 @@ export class IndexStore {
     })();
   }
 
+  /**
+   * Drops a job's staged rows for paths outside the search scope, right before
+   * it publishes. The user may have taken part of the job's range out while it
+   * ran (`excludeScope`), and publishing those rows would bring it back. A
+   * published file whose new text or new path is out of scope is removed.
+   */
+  unstageOutOfScope(jobId: string): void {
+    this.db.transaction(() => {
+      const docs = this.db
+        .prepare('SELECT file_key AS fileKey, path FROM staged_documents WHERE job_id = ?')
+        .all(jobId) as { fileKey: string; path: string }[];
+      for (const doc of docs.filter((d) => !this.inScope(d.path))) {
+        this.db
+          .prepare('DELETE FROM staged_documents WHERE job_id = ? AND file_key = ?')
+          .run(jobId, doc.fileKey);
+        this.db
+          .prepare('DELETE FROM staged_chunks WHERE job_id = ? AND file_key = ?')
+          .run(jobId, doc.fileKey);
+        if (this.liveFile(doc.fileKey)) this.stageRemoval(jobId, doc.fileKey);
+      }
+      const changes = this.db
+        .prepare(
+          `SELECT file_key AS fileKey, kind, new_path AS path FROM staged_changes
+           WHERE job_id = ? AND kind IN ('move', 'skip') AND new_path IS NOT NULL`,
+        )
+        .all(jobId) as { fileKey: string; kind: 'move' | 'skip'; path: string }[];
+      for (const change of changes.filter((c) => !this.inScope(c.path))) {
+        this.db
+          .prepare('DELETE FROM staged_changes WHERE job_id = ? AND file_key = ? AND kind = ?')
+          .run(jobId, change.fileKey, change.kind);
+        if (change.kind === 'move') this.stageRemoval(jobId, change.fileKey);
+      }
+    })();
+  }
+
   /** Drops a cancelled or failed job's staged rows. The live index is not touched. */
   discard(jobId: string): void {
     this.db.transaction(() => {
@@ -481,6 +522,59 @@ export class IndexStore {
       path: string;
       kind: 'include' | 'exclude';
     }[];
+  }
+
+  /**
+   * The included items with the exclusions recorded under each of them, at any
+   * depth, for the "포함한 항목" list. An exclusion stays listed under a folder
+   * included after it, so the user can see what that folder leaves out.
+   */
+  includedItems(): IncludedItem[] {
+    const entries = this.scopeEntries();
+    return entries
+      .filter((entry) => entry.kind === 'include')
+      .map((item) => ({
+        path: item.path,
+        excludedPaths: entries
+          .filter(
+            (entry) =>
+              entry.kind === 'exclude' &&
+              entry.path !== item.path &&
+              this.isSameOrUnder(entry.path, item.path),
+          )
+          .map((entry) => entry.path),
+      }));
+  }
+
+  /** Whether an include or exclude entry is recorded at `path` or under it. */
+  hasEntriesUnder(path: string): boolean {
+    const target = this.trimSeparator(path);
+    return this.scopeEntries().some((entry) => this.isSameOrUnder(entry.path, target));
+  }
+
+  /**
+   * An item the app moved or renamed takes its scope entries with it: entries
+   * at `fromPath` and under it move to `toPath`, as do pending includes. An
+   * included folder renamed in the app stays included under its new name, and
+   * what the user excluded inside it stays out.
+   */
+  moveScopeEntries(fromPath: string, toPath: string): void {
+    const from = this.trimSeparator(fromPath);
+    const to = this.trimSeparator(toPath);
+    if (from === to) return;
+    const moved = (path: string) => to + path.slice(from.length);
+    this.db.transaction(() => {
+      for (const entry of this.scopeEntries().filter((e) => this.isSameOrUnder(e.path, from))) {
+        this.db.prepare('DELETE FROM scope_entries WHERE path = ?').run(entry.path);
+        this.db
+          .prepare('INSERT OR REPLACE INTO scope_entries VALUES (?, ?)')
+          .run(moved(entry.path), entry.kind);
+      }
+      for (const path of this.pendingIncludes().filter((p) => this.isSameOrUnder(p, from)))
+        this.db
+          .prepare('UPDATE OR REPLACE unconfirmed_includes SET path = ? WHERE path = ?')
+          .run(moved(path), path);
+    })();
   }
 
   /**
@@ -655,6 +749,22 @@ export class IndexStore {
     return { droppedExclusion, addedInclude };
   }
 
+  /**
+   * Drops the include entries at `target` and under it, and their pending
+   * state, for an item that no longer exists. Exclusions stay: if the item
+   * comes back, what the user took out stays out.
+   */
+  private dropIncludesUnder(target: string): void {
+    for (const entry of this.scopeEntries())
+      if (entry.kind === 'include' && this.isSameOrUnder(entry.path, target))
+        this.db
+          .prepare(`DELETE FROM scope_entries WHERE path = ? AND kind = 'include'`)
+          .run(entry.path);
+    for (const path of this.pendingIncludes())
+      if (this.isSameOrUnder(path, target))
+        this.db.prepare('DELETE FROM unconfirmed_includes WHERE path = ?').run(path);
+  }
+
   /** Deletes the index and skip records of files under `target` that are out of scope. */
   private deleteOutOfScope(target: string): number {
     const files = this.filesUnder(target).filter((file) => !this.inScope(file.path));
@@ -666,18 +776,26 @@ export class IndexStore {
   }
 
   private filesUnder(path: string): { file_key: string; path: string }[] {
-    const prefix = path + this.separator;
+    const prefix = this.folderPrefix(path);
     return this.db
       .prepare('SELECT file_key, path FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?')
       .all(path, prefix, prefix) as { file_key: string; path: string }[];
   }
 
   private isSameOrUnder(path: string, folder: string): boolean {
-    return path === folder || path.startsWith(folder + this.separator);
+    return path === folder || path.startsWith(this.folderPrefix(folder));
   }
 
+  /** What paths under `folder` start with. A drive root (`/`, `D:\`) already ends with a separator. */
+  private folderPrefix(folder: string): string {
+    return folder.endsWith(this.separator) ? folder : folder + this.separator;
+  }
+
+  /** Drops a trailing separator, except from a drive root such as `/`, `D:\`, or `\\server\share\`. */
   private trimSeparator(path: string): string {
-    return path.length > 1 && path.endsWith(this.separator) ? path.slice(0, -1) : path;
+    if (path.length <= 1 || !path.endsWith(this.separator)) return path;
+    if (this.separator === '\\' && /^(?:[a-z]:|\\\\[^\\]+\\[^\\]+)\\$/i.test(path)) return path;
+    return path.slice(0, -1);
   }
 
   private deleteFile(fileKey: string): void {

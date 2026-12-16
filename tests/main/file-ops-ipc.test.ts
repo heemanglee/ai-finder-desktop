@@ -6,6 +6,8 @@ import {
   registerFileOpsHandlers,
   registerFileOpsIpc,
 } from '../../src/main/file-ops-ipc';
+import { setScopeUpdateHandler } from '../../src/main/scope-updates';
+import type { FileChange } from '../../src/workers/indexing/protocol';
 import { IPC } from '../../src/shared/ipc-channels';
 import type { Result } from '../../src/shared/result';
 import { TempTree } from './file-ops/helpers';
@@ -120,6 +122,43 @@ describe('file operation IPC handlers', () => {
     expect(existsSync(tree.path('새 폴더'))).toBe(true);
   });
 
+  it('rejects relative paths with invalid-input and does nothing (AIF-34)', async () => {
+    const { ipc, invoke } = fakeIpc();
+    const trashItem = vi.fn(() => Promise.resolve());
+    const openPath = vi.fn(() => Promise.resolve(''));
+    const ops = new FileOps({ platform: process.platform, trashItem, openPath });
+    const calls = (
+      ['copy', 'move', 'rename', 'createFolder', 'trash', 'openWithDefaultApp'] as const
+    ).map((method) => vi.spyOn(ops, method));
+    registerFileOpsHandlers(ipc, ops);
+    const file = tree.file('a.txt');
+    // `C:a` and `\a` depend on the current drive on Windows; `..` and `a.txt` on the working folder.
+    const relatives =
+      process.platform === 'win32'
+        ? ['a.txt', '..', 'C:a.txt', '\\a.txt']
+        : ['a.txt', '..', './a.txt'];
+
+    for (const relative of relatives) {
+      for (const [channel, ...args] of [
+        [IPC.files.copy, { sources: [file, relative], destinationFolder: tree.root }],
+        [IPC.files.copy, { sources: [file], destinationFolder: relative }],
+        [IPC.files.move, { sources: [relative], destinationFolder: tree.root }],
+        [IPC.files.rename, relative, 'b.txt'],
+        [IPC.files.createFolder, relative, '새 폴더'],
+        [IPC.files.trash, [file, relative]],
+        [IPC.files.openWithDefaultApp, relative],
+      ] as const)
+        expect(codeOf(await invoke(channel, ...args)), `${channel} ${relative}`).toBe(
+          'invalid-input',
+        );
+    }
+
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+    expect(trashItem).not.toHaveBeenCalled();
+    expect(openPath).not.toHaveBeenCalled();
+    expect(existsSync(file)).toBe(true);
+  });
+
   it('returns internal instead of rejecting when the operation throws', async () => {
     const { ipc, invoke } = fakeIpc();
     const ops = new FileOps({
@@ -136,6 +175,26 @@ describe('file operation IPC handlers', () => {
 });
 
 describe('registerFileOpsIpc', () => {
+  it('asks the search scope to follow what the operations change (AIF-34)', async () => {
+    const changes: FileChange[] = [];
+    setScopeUpdateHandler((change) => changes.push(change));
+    try {
+      registerFileOpsIpc();
+      const file = tree.file('a.txt');
+      const renamed = tree.path('b.txt');
+
+      await electron.handlers.get(IPC.files.rename)?.({}, file, 'b.txt');
+      await electron.handlers.get(IPC.files.trash)?.({}, [renamed]);
+
+      expect(changes).toEqual([
+        { type: 'moved', moves: [{ fromPath: file, toPath: renamed }] },
+        { type: 'trashed', paths: [renamed] },
+      ]);
+    } finally {
+      setScopeUpdateHandler(undefined);
+    }
+  });
+
   it('sends trash to the OS trash with shell.trashItem and never deletes the file itself', async () => {
     registerFileOpsIpc();
     const file = tree.file('report.txt');

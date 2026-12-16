@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isInTrash, trashFolder } from '../../../src/main/files/trash';
+import { isInTrash, trashFolder } from '../../src/shared/trash';
 
 describe('trashFolder', () => {
   it('is .Trash in the home folder on macOS', () => {

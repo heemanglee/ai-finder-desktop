@@ -88,6 +88,13 @@ async function call(engine: IndexingEngine, request: WorkerCall): Promise<Result
     switch (request.method) {
       case 'include':
         return { ok: true, value: await engine.include(request.path) };
+      case 'exclude':
+        engine.exclude(request.path);
+        return { ok: true, value: null };
+      case 'includedItems':
+        return { ok: true, value: engine.includedItems() };
+      case 'fileChanged':
+        return { ok: true, value: engine.fileChanged(request.change) };
       case 'refresh':
         return { ok: true, value: engine.refresh() };
       case 'cancelJob':
