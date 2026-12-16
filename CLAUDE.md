@@ -45,6 +45,10 @@
 - 모델 파일은 설치본에 넣지 않고 검색 기능 첫 사용 때 앱 데이터 폴더에 내려받아 SHA-256으로 검증한다. 모델이 없어도 파일 탐색과 파일 작업은 동작해야 한다.
 - 모델은 필요할 때만 올리고, 쓰지 않으면 모델을 실행하는 프로세스를 종료해 내린다.
 
+## 설치본
+
+- Electron은 `.node` 애드온의 `require`만 `app.asar.unpacked`로 돌려준다. SQLite `loadExtension`처럼 파일 경로를 OS에 직접 넘기는 코드는 `src/workers/indexing/unpacked-path.ts`의 `unpackedPath`를 거친다. 개발 실행과 단위 테스트에서는 드러나지 않고 설치한 앱에서만 실패한다.
+
 ## 작업 티켓
 
 - 티켓을 시작하기 전에 본문의 범위, 완료 조건, "정해진 전제", blocked by 관계를 확인한다.
