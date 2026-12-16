@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import type { FileId } from '../../shared/files';
 import type { ApiErrorCode } from '../../shared/result';
-import type { IndexEvent, IndexJob, SkipReason } from '../../shared/search-scope';
+import type { IncludedItem, IndexEvent, IndexJob, SkipReason } from '../../shared/search-scope';
+import { isInTrash } from '../../shared/trash';
 import { chunkText } from './chunk';
 import { EMBEDDING_BATCH, type Embedder } from './embedder';
 import { documentKind, extractText, maxFileBytes } from './extract';
 import { nodeFileSystem, skipReasonOf, type FileSystem } from './file-system';
 import type { IndexStore, LiveFile } from './index-store';
-import { isInTrash, isSkippedName, walk, yieldToEventLoop, type FoundDocument } from './scan';
+import type { FileChange } from './protocol';
+import { isHiddenName, walk, yieldToEventLoop, type FoundDocument } from './scan';
 
 /**
  * A job that newly includes items outside the search scope waits for the
@@ -17,6 +20,12 @@ import { isInTrash, isSkippedName, walk, yieldToEventLoop, type FoundDocument } 
 export const CONFIRMATION_THRESHOLD = 2000;
 /** Finished jobs kept for `jobs()`. */
 const KEPT_JOBS = 50;
+const LIVE = new Set<IndexJob['status']>([
+  'waiting',
+  'scanning',
+  'awaiting-confirmation',
+  'running',
+]);
 
 export class EngineError extends Error {
   constructor(
@@ -32,7 +41,10 @@ interface EngineOptions {
   embedder: Embedder;
   emit: (event: IndexEvent) => void;
   fs?: FileSystem;
-  separator?: '/' | '\\';
+  /** The OS whose paths the engine handles: separators, drive roots, and the trash. */
+  platform?: NodeJS.Platform;
+  /** The home folder, where the macOS trash is. */
+  home?: string;
   confirmationThreshold?: number;
   /** Called when the queue becomes empty, so the embedding model can be unloaded later. */
   onIdle?: () => void;
@@ -43,6 +55,11 @@ interface Job {
   /** Items this job put in the search scope. They stay out of other jobs until the job passes the confirmation step. */
   newlyIncluded: string[];
   pending: boolean;
+  /**
+   * Items the app moved to the trash. Included items there are dropped from the
+   * scope when the job publishes, without checking the folder above them.
+   */
+  gone: string[];
   abort: AbortController;
   confirm?: ((go: boolean) => void) | undefined;
 }
@@ -61,6 +78,8 @@ interface Plan {
   other: number;
   /** Whether the scan staged any change, so the job has something to publish. */
   changed: boolean;
+  /** Included items that were deleted. They leave the scope when the job publishes. */
+  deletedRoots: string[];
 }
 
 /**
@@ -76,6 +95,8 @@ export class IndexingEngine {
   private readonly fs: FileSystem;
   private readonly path: typeof posix;
   private readonly separator: '/' | '\\';
+  private readonly platform: NodeJS.Platform;
+  private readonly home: string;
   private readonly threshold: number;
   private readonly onIdle: (() => void) | undefined;
   /** Newest first. */
@@ -87,7 +108,9 @@ export class IndexingEngine {
     this.embedder = options.embedder;
     this.emit = options.emit;
     this.fs = options.fs ?? nodeFileSystem;
-    this.separator = options.separator ?? (process.platform === 'win32' ? '\\' : '/');
+    this.platform = options.platform ?? process.platform;
+    this.home = options.home ?? homedir();
+    this.separator = this.platform === 'win32' ? '\\' : '/';
     this.path = this.separator === '\\' ? win32 : posix;
     this.threshold = options.confirmationThreshold ?? CONFIRMATION_THRESHOLD;
     this.onIdle = options.onIdle;
@@ -107,13 +130,16 @@ export class IndexingEngine {
    */
   async include(path: string): Promise<IndexJob> {
     const target = this.trim(path);
-    if (isInTrash(target))
+    if (this.inTrash(target))
       throw new EngineError('invalid-input', 'Items in the trash cannot join the search scope.');
     let stat;
     try {
       stat = await this.fs.lstat(target);
     } catch (error) {
       const code = (error as { code?: unknown }).code;
+      // Including a missing included item again refreshes it, and that job
+      // tells a deleted item from a disconnected drive.
+      if (code === 'ENOENT' && this.includeEntries().has(target)) return this.enqueue(target, []);
       if (code === 'ENOENT') throw new EngineError('not-found', `${target} does not exist.`);
       const reason = skipReasonOf(error);
       throw new EngineError(
@@ -137,6 +163,67 @@ export class IndexingEngine {
   /** Queues a job that rechecks the whole search scope. */
   refresh(): IndexJob {
     return this.enqueue(null, []);
+  }
+
+  /**
+   * Takes an item out of the search scope, as the prototype's `unregister`
+   * does: jobs for the item or inside it are cancelled, its include entry goes,
+   * it is excluded if an included folder above still covers it, and the index
+   * of files no other included item covers is deleted. Entries under it stay.
+   * Files on disk are not touched, and a path that no longer exists can be
+   * taken out too.
+   */
+  exclude(path: string): void {
+    const target = this.trim(path);
+    this.cancelJobsUnder(target);
+    this.store.excludeScope(target);
+  }
+
+  /** The included items, each with the exclusions recorded under it. */
+  includedItems(): IncludedItem[] {
+    return this.store.includedItems();
+  }
+
+  /**
+   * Follows a change the app made to files with a job over the smallest folder
+   * that holds every path involved, so the scan sees a move as a move and only
+   * fixes paths. Returns null without a job when the change does not touch the
+   * search scope.
+   *
+   * - `moved`: scope entries at or under each old path move with the item
+   *   first, so an included folder renamed in the app stays included. A file
+   *   moved out of the scope leaves the index when the job publishes.
+   * - `trashed`: jobs for the items or inside them are cancelled, and included
+   *   items among them leave the scope when the job publishes, without the
+   *   deleted-root check a refresh makes.
+   * - `created`, `changed`: new or saved items are processed.
+   */
+  fileChanged(change: FileChange): IndexJob | null {
+    if (change.type === 'moved') {
+      const touched = change.moves.some(
+        (m) => this.store.inScope(m.fromPath) || this.store.hasEntriesUnder(m.fromPath),
+      );
+      for (const move of change.moves)
+        this.store.moveScopeEntries(this.trim(move.fromPath), this.trim(move.toPath));
+      if (!touched && !change.moves.some((m) => this.store.inScope(m.toPath))) return null;
+      const folders = change.moves.flatMap((m) => [
+        this.path.dirname(this.trim(m.fromPath)),
+        this.path.dirname(this.trim(m.toPath)),
+      ]);
+      return this.enqueue(this.commonFolder(folders), []);
+    }
+
+    const paths = change.paths.map((p) => this.trim(p));
+    if (change.type === 'trashed') {
+      const touched = paths.filter((p) => this.store.inScope(p) || this.store.hasEntriesUnder(p));
+      if (touched.length === 0) return null;
+      for (const path of touched) this.cancelJobsUnder(path);
+      return this.enqueue(this.commonFolder(touched.map((p) => this.path.dirname(p))), [], touched);
+    }
+
+    const inScope = paths.filter((p) => this.store.inScope(p));
+    if (inScope.length === 0) return null;
+    return this.enqueue(this.commonFolder(inScope), []);
   }
 
   /**
@@ -179,17 +266,21 @@ export class IndexingEngine {
     return this.list.map(snapshot);
   }
 
-  private enqueue(rootPath: string | null, newlyIncluded: string[]): IndexJob {
+  private enqueue(rootPath: string | null, newlyIncluded: string[], gone: string[] = []): IndexJob {
     // A refresh merges into a waiting refresh whose range overlaps it.
     if (newlyIncluded.length === 0) {
       const waiting = this.list.filter(
         (job) => job.view.status === 'waiting' && job.newlyIncluded.length === 0,
       );
       const covering = waiting.find((job) => this.covers(job.view.rootPath, rootPath));
-      if (covering) return snapshot(covering);
+      if (covering) {
+        covering.gone.push(...gone);
+        return snapshot(covering);
+      }
       const covered = waiting.find((job) => this.covers(rootPath, job.view.rootPath));
       if (covered) {
         covered.view.rootPath = rootPath;
+        covered.gone.push(...gone);
         this.emit({ type: 'job-queued', job: snapshot(covered) });
         return snapshot(covered);
       }
@@ -209,6 +300,7 @@ export class IndexingEngine {
       },
       newlyIncluded,
       pending: newlyIncluded.length > 0,
+      gone,
       abort: new AbortController(),
     };
     this.list.unshift(job);
@@ -274,7 +366,11 @@ export class IndexingEngine {
 
       for (const move of plan.moves) this.emit({ type: 'document-moved', ...move });
       const changed = plan.changed || view.done > 0;
-      const indexVersion = changed ? this.store.publish(view.id) : this.store.indexVersion();
+      let indexVersion = this.store.indexVersion();
+      if (changed) {
+        this.store.unstageOutOfScope(view.id);
+        indexVersion = this.store.publish(view.id, plan.deletedRoots);
+      }
       this.finish(job, 'done');
       this.emit({ type: 'published', jobId: view.id, indexVersion });
     } catch (error) {
@@ -309,11 +405,25 @@ export class IndexingEngine {
       join: (folder, name) => this.path.join(folder, name),
       inScope,
       included: (path) => includes.has(path),
+      inTrash: (path) => this.inTrash(path),
       signal: job.abort.signal,
     });
 
+    // An included item that no longer exists was deleted, unless its drive is
+    // disconnected. Its index entries go with it.
+    const deletedRoots: string[] = [];
+    for (const u of walked.unreachable)
+      if (
+        u.missing &&
+        includes.has(u.path) &&
+        (job.gone.some((g) => this.isSameOrUnder(u.path, g)) || (await this.wasDeleted(u.path)))
+      )
+        deletedRoots.push(u.path);
+    const isDeleted = (path: string) => deletedRoots.some((d) => this.isSameOrUnder(path, d));
+    const unreachable = walked.unreachable.filter((u) => !isDeleted(u.path));
+
     // Index entries under folders the scan could not read stay as they are.
-    const kept = [...walked.unreachable.map((u) => u.path), ...blocked];
+    const kept = [...unreachable.map((u) => u.path), ...blocked];
     const isKept = (path: string) => kept.some((k) => this.isSameOrUnder(path, k));
     const jobId = job.view.id;
     const plan: Plan = {
@@ -322,7 +432,8 @@ export class IndexingEngine {
       skipped: [],
       removed: 0,
       other: walked.other,
-      changed: false,
+      changed: deletedRoots.length > 0,
+      deletedRoots,
     };
     const skip = (fileKey: string, path: string, reason: SkipReason) => {
       plan.skipped.push({ fileId: fileKey as FileId, path, reason });
@@ -429,11 +540,10 @@ export class IndexingEngine {
         plan.changed = true;
       }
 
-    for (const unreachable of walked.unreachable) {
-      const files = this.store.liveFilesUnder(unreachable.path);
-      for (const file of files) skip(file.fileKey, file.path, unreachable.reason);
-      if (files.length === 0 && unreachable.key)
-        skip(unreachable.key, unreachable.path, unreachable.reason);
+    for (const item of unreachable) {
+      const files = this.store.liveFilesUnder(item.path);
+      for (const file of files) skip(file.fileKey, file.path, item.reason);
+      if (files.length === 0 && item.key) skip(item.key, item.path, item.reason);
     }
 
     plan.process.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -462,6 +572,37 @@ export class IndexingEngine {
   }
 
   /**
+   * Whether a missing included item was deleted rather than cut off with its
+   * drive (MVP spec, "인덱스 관리와 완료 조건"): the folder right above it
+   * still exists and can be read, and the item is not the top of a drive or
+   * volume. Renamed or moved outside the app counts as deleted too.
+   */
+  private async wasDeleted(path: string): Promise<boolean> {
+    if (this.isVolumeRoot(path)) return false;
+    const parent = this.path.dirname(path);
+    if (parent === path) return false;
+    try {
+      await this.fs.readdir(parent);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The top of a drive or volume: `/` and `/Volumes/<name>` on macOS, and
+   * `D:\` or `\\server\share` on Windows. An unplugged USB drive's mount point
+   * disappears while `/Volumes` stays, so such an item is never taken as deleted.
+   */
+  private isVolumeRoot(path: string): boolean {
+    if (this.separator === '\\') {
+      const { root } = this.path.parse(path);
+      return path === root || path + '\\' === root;
+    }
+    return path === '/' || this.path.dirname(path) === '/Volumes';
+  }
+
+  /**
    * Whether a walk from one of `roots` reaches `path`: every folder between
    * them is in scope, and every name below the root is neither hidden nor a
    * trash folder unless the user included that item directly. The item's own
@@ -476,7 +617,8 @@ export class IndexingEngine {
     for (let current = path; ;) {
       const parent = this.path.dirname(current);
       if (parent === current) return false;
-      if (!includes.has(current) && isSkippedName(this.path.basename(current))) return false;
+      if (!includes.has(current) && isHiddenName(this.path.basename(current))) return false;
+      if (this.inTrash(current)) return false;
       if (!inScope(parent)) return false;
       if (roots.has(parent)) return true;
       current = parent;
@@ -587,6 +729,35 @@ export class IndexingEngine {
   private finish(job: Job, status: 'done' | 'cancelled' | 'failed'): void {
     job.view.status = status;
     job.view.currentPath = null;
+  }
+
+  /** Cancels live jobs for `path` or for an item inside it. */
+  private cancelJobsUnder(path: string): void {
+    for (const job of this.list)
+      if (
+        LIVE.has(job.view.status) &&
+        job.view.rootPath !== null &&
+        this.isSameOrUnder(job.view.rootPath, path)
+      )
+        this.cancel(job.view.id);
+  }
+
+  /** The deepest folder holding every path, or null (the whole scope) when only a drive root or nothing does. */
+  private commonFolder(paths: string[]): string | null {
+    const [first, ...rest] = paths;
+    if (first === undefined) return null;
+    let common = first;
+    for (const path of rest)
+      while (!this.isSameOrUnder(path, common)) {
+        const parent = this.path.dirname(common);
+        if (parent === common) return null;
+        common = parent;
+      }
+    return this.path.dirname(common) === common ? null : common;
+  }
+
+  private inTrash(path: string): boolean {
+    return isInTrash(path, this.platform, this.home);
   }
 
   private find(jobId: string): Job {

@@ -142,6 +142,36 @@ describe('the indexing worker host', () => {
     });
   });
 
+  it('answers exclude, includedItems, and fileChanged (AIF-34)', async () => {
+    harness = new Harness();
+    harness.write('A/a.md', '첫 문서');
+    harness.write('A/B/b.md', '둘째 문서');
+    start();
+    await main.call({ method: 'include', path: harness.path('A') });
+    await main.waitFor((m) => m.type === 'event' && m.event.type === 'published');
+
+    await expect(main.call({ method: 'exclude', path: harness.path('A', 'B') })).resolves.toEqual({
+      ok: true,
+      value: null,
+    });
+    await expect(main.call({ method: 'includedItems' })).resolves.toEqual({
+      ok: true,
+      value: [{ path: harness.path('A'), excludedPaths: [harness.path('A', 'B')] }],
+    });
+    await expect(
+      main.call({
+        method: 'fileChanged',
+        change: { type: 'created', paths: [harness.path('elsewhere.md')] },
+      }),
+    ).resolves.toEqual({ ok: true, value: null });
+    await expect(
+      main.call({
+        method: 'fileChanged',
+        change: { type: 'changed', paths: [harness.path('A', 'a.md')] },
+      }),
+    ).resolves.toMatchObject({ ok: true, value: { rootPath: harness.path('A', 'a.md') } });
+  });
+
   it('offers to exit after the idle time when no job runs', async () => {
     harness = new Harness();
     start();
