@@ -30,8 +30,8 @@ export interface FileMove {
 
 /**
  * What a file operation changed on disk. Main forwards these to the indexing
- * worker so the search scope follows renames, moves, and removals (connected
- * in M3). A move keeps the item's FileId on the same drive.
+ * worker so the search scope follows renames, moves, and removals
+ * (`requestScopeUpdate`, AIF-34). A move keeps the item's FileId on the same drive.
  */
 export type FileChange =
   | { type: 'created'; paths: string[] }
