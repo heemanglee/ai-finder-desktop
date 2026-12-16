@@ -7,7 +7,14 @@ import type {
   ModelName,
   ModelStatus,
 } from './assistant';
-import type { FileEntry, FolderListing, SidebarPlace, TextFile, TransferRequest } from './files';
+import type {
+  FileEntry,
+  FolderChange,
+  FolderListing,
+  SidebarPlace,
+  TextFile,
+  TransferRequest,
+} from './files';
 import type { Result } from './result';
 import type { IncludedItem, IndexEvent, IndexJob, ItemSearchState } from './search-scope';
 
@@ -42,6 +49,21 @@ export interface AiFinderApi {
      * Opening a subfolder in the list is another call with its path.
      */
     listFolder(path: string): Promise<Result<FolderListing>>;
+    /**
+     * Watches the items right inside the folder now open, and stops watching
+     * the one before. Only one folder is watched at a time, and the same path
+     * again keeps the watch as it is. Fails with `not-found`, `access-denied`,
+     * or `internal`, after the previous watch has already ended. The renderer
+     * does not show the failure: the list just stops updating by itself.
+     */
+    watchFolder(path: string): Promise<Result<null>>;
+    /**
+     * Changes in the watched folder, at most one per 300 ms. Changes to items
+     * whose names start with a dot are left out. The returned function removes
+     * only this listener; the watch itself ends with the next `watchFolder` or
+     * when the window closes.
+     */
+    onFolderChanged(listener: (change: FolderChange) => void): Unsubscribe;
     readText(path: string): Promise<Result<TextFile>>;
     /** Fails with `modified-on-disk` when the file changed on disk after `modifiedAt`. */
     writeText(file: TextFile): Promise<Result<FileEntry>>;

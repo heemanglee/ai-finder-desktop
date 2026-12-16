@@ -7,6 +7,9 @@ export const IPC = {
     sidebarPlaces: 'files:sidebarPlaces',
     startFolder: 'files:startFolder',
     listFolder: 'files:listFolder',
+    watchFolder: 'files:watchFolder',
+    /** Event: a `FolderChange`, sent only to the window that asked for the watch. */
+    folderChanged: 'files:folderChanged',
     readText: 'files:readText',
     writeText: 'files:writeText',
     copy: 'files:copy',
