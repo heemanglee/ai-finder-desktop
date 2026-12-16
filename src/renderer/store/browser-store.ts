@@ -56,10 +56,18 @@ export async function loadFolderView(
   };
 }
 
+/** The selected paths that are still in the folder, in their selection order. */
+export function keepSelected(selected: readonly string[], entries: readonly FileEntry[]): string[] {
+  const present = new Set(entries.map((entry) => entry.path));
+  return selected.filter((path) => present.has(path));
+}
+
 interface BrowserState {
   places: SidebarPlace[];
   view: FolderView | null;
   error: ApiError | null;
+  /** Paths of the selected items in the current folder. */
+  selectedPaths: string[];
   /** Folders opened before the current one, the most recent last. */
   backStack: string[];
   /** Folders left with Back, the next one last. Opening another folder clears it. */
@@ -72,13 +80,31 @@ interface BrowserState {
   goForward: () => Promise<void>;
   /** Opens the folder that holds the current one. Does nothing at the top. */
   goUp: () => Promise<void>;
+  /**
+   * Reads the current folder again after main reported a change in `path`
+   * (`files.onFolderChanged`). A change in any other folder, reported late
+   * after the user moved on, is ignored.
+   */
+  folderChanged: (path: string) => Promise<void>;
 }
 
 type History = Pick<BrowserState, 'backStack' | 'forwardStack'>;
 
 let latestRequest = 0;
+let latestReload = 0;
 
 export const useBrowserStore = create<BrowserState>()((set, get) => {
+  /**
+   * Shows a loaded folder and asks main to watch it. Only the folder shown
+   * here is watched, not folders read for expanding or for the columns view.
+   * A failed watch is not shown: the list just stops updating by itself.
+   */
+  const show = (view: FolderView, history?: History): void => {
+    const selectedPaths = keepSelected(get().selectedPaths, view.entries);
+    set({ view, error: null, selectedPaths, ...history });
+    void settle(() => aiFinder().files.watchFolder(view.folder.path));
+  };
+
   /**
    * Shows a folder and, once it has loaded, the history that leads to it. A folder
    * that fails to load leaves the view and the history as they were.
@@ -88,7 +114,7 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
     const request = ++latestRequest;
     const result = await settle(() => loadFolderView(aiFinder(), path));
     if (request !== latestRequest) return;
-    if (result.ok) set({ view: result.view, error: null, ...history });
+    if (result.ok) show(result.view, history);
     else set({ error: result.error });
   };
 
@@ -96,6 +122,7 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
     places: [],
     view: null,
     error: null,
+    selectedPaths: [],
     backStack: [],
     forwardStack: [],
     start: async () => {
@@ -141,6 +168,19 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
       const current = get().view?.folder.path;
       const parent = current === undefined ? undefined : pathSteps(current).at(-2);
       if (parent) await get().openFolder(parent.path);
+    },
+    folderChanged: async (path) => {
+      if (get().view?.folder.path !== path) return;
+      // A reload does not take the place of a folder being opened: it gives way
+      // to any navigation, and only the newest reload is shown.
+      const navigation = latestRequest;
+      const reload = ++latestReload;
+      const result = await settle(() => loadFolderView(aiFinder(), path));
+      if (navigation !== latestRequest || reload !== latestReload) return;
+      if (get().view?.folder.path !== path) return;
+      // A folder that is gone fails with not-found, the same as opening one.
+      if (result.ok) show(result.view);
+      else set({ error: result.error });
     },
   };
 });

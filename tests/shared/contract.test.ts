@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { AiFinderApi, AppPlatform } from '../../src/shared/api';
+import type { AiFinderApi, AppPlatform, Unsubscribe } from '../../src/shared/api';
 import type {
   AnswerEvent,
   AnswerStage,
@@ -10,7 +10,7 @@ import type {
   Source,
   SourceFileState,
 } from '../../src/shared/assistant';
-import type { FileId, PlaceRole, SidebarPlace } from '../../src/shared/files';
+import type { FileId, FolderChange, PlaceRole, SidebarPlace } from '../../src/shared/files';
 import { IPC } from '../../src/shared/ipc-channels';
 import type { ApiErrorCode, Result } from '../../src/shared/result';
 import type {
@@ -149,5 +149,17 @@ describe('preload API contract', () => {
     >();
     expectTypeOf(IPC.assistant.conversations).toEqualTypeOf<'assistant:conversations'>();
     expectTypeOf(IPC.assistant.conversation).toEqualTypeOf<'assistant:conversation'>();
+  });
+
+  it('watches the open folder and reports its changes with the folder path only', () => {
+    expectTypeOf<FolderChange>().toEqualTypeOf<{ path: string }>();
+    expectTypeOf<AiFinderApi['files']['watchFolder']>().toEqualTypeOf<
+      (path: string) => Promise<Result<null>>
+    >();
+    expectTypeOf<AiFinderApi['files']['onFolderChanged']>().toEqualTypeOf<
+      (listener: (change: FolderChange) => void) => Unsubscribe
+    >();
+    expectTypeOf(IPC.files.watchFolder).toEqualTypeOf<'files:watchFolder'>();
+    expectTypeOf(IPC.files.folderChanged).toEqualTypeOf<'files:folderChanged'>();
   });
 });
