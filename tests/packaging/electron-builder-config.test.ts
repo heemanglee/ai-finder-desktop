@@ -6,10 +6,11 @@ import config, { FOLDER_USAGE_DESCRIPTIONS, NATIVE_MODULES } from '../../electro
 const { scripts } = JSON.parse(
   readFileSync(resolve(import.meta.dirname, '../../package.json'), 'utf8'),
 ) as { scripts: Record<string, string> };
+// A Windows checkout ends lines with CRLF, so the line ends are made the same first.
 const packageWorkflow = readFileSync(
   resolve(import.meta.dirname, '../../.github/workflows/package.yml'),
   'utf8',
-);
+).replaceAll('\r\n', '\n');
 
 describe('installer configuration (AIF-41)', () => {
   it('builds a macOS ARM64 dmg and a Windows x64 nsis installer', () => {
