@@ -1,9 +1,12 @@
 import type { Result } from '../../shared/result';
+import type { AnswerModel } from './answer-model';
 import type { Embedder } from './embedder';
 import { EngineError, IndexingEngine } from './engine';
 import type { FileSystem } from './file-system';
 import type { IndexStore } from './index-store';
+import { ModelNotInstalledError } from './llama-embedder';
 import type { FromWorker, ToWorker, WorkerCall } from './protocol';
+import { searchBodies } from './question-search';
 
 /** The worker's side of the message channel to main. */
 export interface HostPort {
@@ -22,6 +25,8 @@ interface HostOptions {
   port: HostPort;
   store: IndexStore;
   embedder: Embedder;
+  /** Writes answers to questions (AIF-43). */
+  answerModel: AnswerModel;
   fs?: FileSystem;
   idleMs?: number;
   /** Overrides the large folder confirmation threshold, for tests. */
@@ -76,14 +81,35 @@ export function startHost(options: HostOptions): void {
       return;
     }
     if (!busy) armIdle();
-    void call(engine, request).then((result) => {
+    const context: CallContext = {
+      engine,
+      store,
+      embedder,
+      answerModel: options.answerModel,
+      onAnswerText: (text) => {
+        port.post({ type: 'answer-text', id: request.id, text });
+      },
+    };
+    void call(context, request).then((result) => {
       port.post({ type: 'response', id: request.id, result });
+      // An answer can take longer than the idle time, and main ignores an idle
+      // notice while a request is in flight, so the wait starts again after it.
+      if (!busy) armIdle();
     });
   });
   armIdle();
 }
 
-async function call(engine: IndexingEngine, request: WorkerCall): Promise<Result<unknown>> {
+interface CallContext {
+  engine: IndexingEngine;
+  store: IndexStore;
+  embedder: Embedder;
+  answerModel: AnswerModel;
+  onAnswerText: (text: string) => void;
+}
+
+async function call(context: CallContext, request: WorkerCall): Promise<Result<unknown>> {
+  const { engine } = context;
   try {
     switch (request.method) {
       case 'include':
@@ -102,8 +128,20 @@ async function call(engine: IndexingEngine, request: WorkerCall): Promise<Result
         return { ok: true, value: null };
       case 'confirmJob':
         return { ok: true, value: engine.confirm(request.jobId) };
+      case 'search':
+        return { ok: true, value: await searchBodies(context.store, context.embedder, request) };
+      case 'prepareAnswer':
+        await context.answerModel.prepare();
+        return { ok: true, value: null };
+      case 'answer':
+        return {
+          ok: true,
+          value: await context.answerModel.write(request.prompt, context.onAnswerText),
+        };
     }
   } catch (error) {
+    if (error instanceof ModelNotInstalledError)
+      return { ok: false, error: { code: 'model-not-installed', message: error.message } };
     if (error instanceof EngineError)
       return { ok: false, error: { code: error.code, message: error.message } };
     return {

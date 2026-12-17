@@ -75,6 +75,26 @@ export interface FileHit {
   excerpt: string;
 }
 
+/** A chunk found by a search limited to some folders, with the query terms it contains. */
+interface ScopedHit {
+  fileKey: string;
+  path: string;
+  chunkText: string;
+  matchedTerms: string[];
+}
+
+/** A file found by `scopedSearch`. */
+export interface ScopedFileHit {
+  fileKey: string;
+  path: string;
+  /** Rank fused from keyword and vector search. Higher is better. */
+  score: number;
+  /** The chunk that matched best. */
+  excerpt: string;
+  /** Query terms found in the excerpt by keyword search. Empty for a vector-only match. */
+  matchedTerms: string[];
+}
+
 export interface IncludeOptions {
   /**
    * Records an include entry even when an included folder above covers the
@@ -94,6 +114,8 @@ interface Options {
 const TRIGRAM = 3;
 /** Reciprocal rank fusion constant. */
 const RRF_K = 60;
+/** Chunks read per term by the scoped keyword search, so a very common term cannot read the whole index. */
+const KEYWORD_ROWS_PER_TERM = 500;
 
 const LIVE_COLUMNS =
   'file_key AS fileKey, path, size, modified_ms AS modifiedMs, content_hash AS contentHash';
@@ -735,6 +757,154 @@ export class IndexStore {
     return [...fused.values()].sort((a, b) => b.score - a.score).slice(0, limit);
   }
 
+  /**
+   * Keyword search limited to files at or under the `within` paths. Unlike
+   * `keywordSearch`, a chunk does not need every term: chunks are ranked by how
+   * many of the terms they contain, so a question with words the documents do
+   * not use still finds the ones that match. One result per file, best first.
+   */
+  scopedKeywordSearch(terms: string[], within: string[], limit = 20): ScopedHit[] {
+    const usable = [...new Set(terms.map((t) => t.trim()).filter((t) => t.length > 0))];
+    if (usable.length === 0 || within.length === 0) return [];
+    const scope = this.scopeCondition(within);
+    const matched = new Map<
+      number,
+      { fileKey: string; path: string; text: string; terms: string[] }
+    >();
+    for (const term of usable) {
+      const condition =
+        codePoints(term) >= TRIGRAM
+          ? 'c.id IN (SELECT rowid FROM chunk_text WHERE chunk_text MATCH ?)'
+          : `c.text LIKE ? ESCAPE '\\'`;
+      const param =
+        codePoints(term) >= TRIGRAM
+          ? `"${term.replaceAll('"', '""')}"`
+          : `%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+      const rows = this.db
+        .prepare(
+          `SELECT c.id, f.file_key AS fileKey, f.path, c.text
+           FROM chunks c JOIN files f ON f.id = c.file_id
+           WHERE ${condition} AND (${scope.sql})
+           ORDER BY c.id LIMIT ?`,
+        )
+        .all(param, ...scope.params, KEYWORD_ROWS_PER_TERM) as {
+        id: number;
+        fileKey: string;
+        path: string;
+        text: string;
+      }[];
+      for (const row of rows) {
+        const current = matched.get(row.id);
+        if (current) current.terms.push(term);
+        else
+          matched.set(row.id, {
+            fileKey: row.fileKey,
+            path: row.path,
+            text: row.text,
+            terms: [term],
+          });
+      }
+    }
+    const ranked = [...matched.entries()]
+      .sort(([idA, a], [idB, b]) => b.terms.length - a.terms.length || idA - idB)
+      .map(([, row]) => ({
+        fileKey: row.fileKey,
+        path: row.path,
+        chunkText: row.text,
+        matchedTerms: row.terms,
+      }));
+    return firstPerFile(ranked).slice(0, limit);
+  }
+
+  /**
+   * The chunks nearest to the query embedding among files at or under the
+   * `within` paths, one result per file. The range goes into the `vec0` search
+   * as a `rowid IN` condition, so it is applied before the nearest chunks are
+   * picked and none of them is lost to files outside it. Chunks farther than
+   * `maxDistance` (cosine distance) are left out.
+   */
+  scopedVectorSearch(
+    embedding: Float32Array,
+    within: string[],
+    { limit = 20, maxDistance = 2 }: { limit?: number; maxDistance?: number } = {},
+  ): (ScopedHit & { distance: number })[] {
+    this.checkDimensions(embedding);
+    if (within.length === 0) return [];
+    const scope = this.scopeCondition(within);
+    const rows = this.db
+      .prepare(
+        `SELECT f.file_key AS fileKey, f.path, c.text AS chunkText, v.distance
+         FROM (SELECT rowid, distance FROM chunk_vectors
+               WHERE embedding MATCH ? AND k = ?
+                 AND rowid IN (SELECT c.id FROM chunks c JOIN files f ON f.id = c.file_id
+                               WHERE ${scope.sql})
+               ORDER BY distance) v
+         JOIN chunks c ON c.id = v.rowid JOIN files f ON f.id = c.file_id
+         WHERE v.distance <= ?
+         ORDER BY v.distance`,
+      )
+      .all(vectorBlob(embedding), limit * 4, ...scope.params, maxDistance) as {
+      fileKey: string;
+      path: string;
+      chunkText: string;
+      distance: number;
+    }[];
+    return firstPerFile(rows.map((row) => ({ ...row, matchedTerms: [] }))).slice(0, limit);
+  }
+
+  /**
+   * Keyword and vector results within the `within` paths, fused by reciprocal
+   * rank at file level. The excerpt is the keyword chunk when there is one,
+   * since it holds the question's words, and the nearest chunk otherwise.
+   */
+  scopedSearch(
+    terms: string[],
+    embedding: Float32Array,
+    within: string[],
+    { limit = 10, maxDistance }: { limit?: number; maxDistance?: number } = {},
+  ): ScopedFileHit[] {
+    const fused = new Map<string, ScopedFileHit>();
+    const add = (list: ScopedHit[], from: 'keyword' | 'vector') => {
+      list.forEach((hit, rank) => {
+        const score = 1 / (RRF_K + rank + 1);
+        const current = fused.get(hit.fileKey);
+        if (current) {
+          current.score += score;
+          return;
+        }
+        fused.set(hit.fileKey, {
+          fileKey: hit.fileKey,
+          path: hit.path,
+          score,
+          excerpt: hit.chunkText,
+          matchedTerms: from === 'keyword' ? hit.matchedTerms : [],
+        });
+      });
+    };
+    add(this.scopedKeywordSearch(terms, within, limit * 2), 'keyword');
+    add(
+      this.scopedVectorSearch(embedding, within, {
+        limit: limit * 2,
+        ...(maxDistance === undefined ? {} : { maxDistance }),
+      }),
+      'vector',
+    );
+    return [...fused.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  /** The first chunk of each published file at exactly one of `paths`, for attached files. */
+  leadChunks(paths: string[]): { fileKey: string; path: string; text: string }[] {
+    const select = this.db.prepare(
+      `SELECT f.file_key AS fileKey, f.path, c.text FROM files f JOIN chunks c ON c.file_id = f.id
+       WHERE f.path = ? ORDER BY c.seq LIMIT 1`,
+    );
+    return paths.flatMap((path) => {
+      const row = select.get(this.trimSeparator(path)) as
+        { fileKey: string; path: string; text: string } | undefined;
+      return row ? [row] : [];
+    });
+  }
+
   /** Row counts, used by tests to confirm a move does not rewrite chunks or vectors. */
   counts(): { files: number; chunks: number; vectors: number; staged: number } {
     const count = (table: string) =>
@@ -818,6 +988,19 @@ export class IndexStore {
     return this.db
       .prepare('SELECT file_key, path FROM files WHERE path = ? OR substr(path, 1, length(?)) = ?')
       .all(path, prefix, prefix) as { file_key: string; path: string }[];
+  }
+
+  /** A SQL condition on `f.path` that holds for files at or under any of the paths. */
+  private scopeCondition(within: string[]): { sql: string; params: string[] } {
+    const parts: string[] = [];
+    const params: string[] = [];
+    for (const path of within) {
+      const target = this.trimSeparator(path);
+      const prefix = this.folderPrefix(target);
+      parts.push('f.path = ? OR substr(f.path, 1, length(?)) = ?');
+      params.push(target, prefix, prefix);
+    }
+    return { sql: parts.join(' OR '), params };
   }
 
   private isSameOrUnder(path: string, folder: string): boolean {

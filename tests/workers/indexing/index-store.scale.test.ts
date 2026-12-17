@@ -82,6 +82,14 @@ describe.runIf(process.env.AIF_SCALE === '1')('search at MVP scale', () => {
       const shortKeywordMs = time(() => store.keywordSearch(['예산']));
       const vectorMs = time(() => store.vectorSearch(query, 20));
       const hybridMs = time(() => store.hybridSearch(['체크인'], query, 10));
+      // A question asked from the top folder compares every chunk; one asked
+      // from a subfolder compares only the chunks below it.
+      const scopedAllMs = time(() =>
+        store.scopedSearch(['체크인', '예산', '문단'], query, ['/docs'], { limit: 10 }),
+      );
+      const scopedFolderMs = time(() =>
+        store.scopedSearch(['체크인', '예산', '문단'], query, ['/docs/folder-1'], { limit: 10 }),
+      );
       start = performance.now();
       store.stageMove('job-2', 'k7', '/docs/moved/file-7.md');
       store.publish('job-2');
@@ -100,6 +108,8 @@ describe.runIf(process.env.AIF_SCALE === '1')('search at MVP scale', () => {
         shortKeywordMs: +shortKeywordMs.toFixed(2),
         vectorMs: +vectorMs.toFixed(2),
         hybridMs: +hybridMs.toFixed(2),
+        scopedAllMs: +scopedAllMs.toFixed(2),
+        scopedFolderMs: +scopedFolderMs.toFixed(2),
         moveMs: +moveMs.toFixed(2),
         removeFolderMs: +removeMs.toFixed(2),
         removedFiles: removed,
@@ -108,6 +118,7 @@ describe.runIf(process.env.AIF_SCALE === '1')('search at MVP scale', () => {
 
       expect(store.counts().vectors).toBe((DOCS - removed) * CHUNKS_PER_DOC);
       expect(hybridMs).toBeLessThan(500);
+      expect(scopedAllMs).toBeLessThan(500);
     } finally {
       store.close();
       rmSync(dir, { recursive: true, force: true });

@@ -47,6 +47,8 @@ export class MockAssistant {
     private readonly trashId: number,
     /** The prototype pauses 240 ms after each of the first two stages. */
     private readonly stageMs: number,
+    /** Whether both models are installed. Questions need both. */
+    private readonly modelsReady: () => boolean,
   ) {}
 
   onEvent(listener: (event: AnswerEvent) => void): () => void {
@@ -64,6 +66,8 @@ export class MockAssistant {
     if (request.conversationId !== undefined && !existing) {
       return fail('not-found', `No conversation ${request.conversationId}.`);
     }
+    // The order of the checks follows the preload API, "정책 2".
+    if (!this.modelsReady()) return fail('model-not-installed', 'The models are not installed.');
     // The folder is fixed when the first question is asked.
     const rootPath = existing?.rootPath ?? request.rootPath;
     const root = this.tree.find(rootPath);

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Result } from '../../../src/shared/result';
 import type { IndexEvent, IndexJob } from '../../../src/shared/search-scope';
+import type { AnswerModel } from '../../../src/workers/indexing/answer-model';
 import type { Embedder } from '../../../src/workers/indexing/embedder';
 import { startHost } from '../../../src/workers/indexing/host';
+import { ModelNotInstalledError } from '../../../src/workers/indexing/llama-embedder';
 import type { FromWorker, ToWorker, WorkerCall } from '../../../src/workers/indexing/protocol';
 import { Harness } from './engine-helpers';
 
@@ -74,18 +76,44 @@ class GatedEmbedder implements Embedder {
   }
 }
 
+/** Writes a fixed answer in two pieces, or fails as a missing model when `missing` is set. */
+class FakeAnswerModel implements AnswerModel {
+  missing = false;
+  prepared = 0;
+
+  prepare(): Promise<void> {
+    this.prepared += 1;
+    if (this.missing) return Promise.reject(new ModelNotInstalledError('/models/answer.gguf'));
+    return Promise.resolve();
+  }
+
+  write(_prompt: unknown, onText: (text: string) => void): Promise<string> {
+    if (this.missing) return Promise.reject(new ModelNotInstalledError('/models/answer.gguf'));
+    onText('체크인은 ');
+    onText('오후 3시예요.');
+    return Promise.resolve('체크인은 오후 3시예요.');
+  }
+
+  dispose(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
 const IDLE_MS = 100;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let harness: Harness;
 let main: FakeMain;
+let answerModel: FakeAnswerModel;
 
 function start(embedder: Embedder = harness.embedder) {
   main = new FakeMain();
+  answerModel = new FakeAnswerModel();
   startHost({
     port: main.port,
     store: harness.store,
     embedder,
+    answerModel,
     idleMs: IDLE_MS,
     exit: () => {
       main.exits += 1;
@@ -101,6 +129,70 @@ afterEach(async () => {
 });
 
 describe('the indexing worker host', () => {
+  it('searches published documents below the given folders for a question', async () => {
+    harness = new Harness();
+    const memo = harness.write('여행/메모.md', '제주 숙소 체크인은 오후 세 시부터다.');
+    harness.write('업무/회의.md', '예산 회의');
+    start();
+    await main.call({ method: 'include', path: harness.root });
+    await main.waitFor((m) => m.type === 'event' && m.event.type === 'published');
+
+    const result = await main.call({
+      method: 'search',
+      question: '제주 숙소 체크인은 몇 시야?',
+      terms: ['제주', '숙소', '체크인'],
+      within: [harness.path('여행')],
+      attachedFiles: [],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: { hits: [{ path: memo }], attachedLeads: [] },
+    });
+  });
+
+  it('streams the answer text with the request id, then answers with the whole text', async () => {
+    harness = new Harness();
+    start();
+
+    const result = await main.call({ method: 'answer', prompt: { system: '지침', user: '질문' } });
+
+    expect(result).toEqual({ ok: true, value: '체크인은 오후 3시예요.' });
+    const response = main.received.find((m) => m.type === 'response');
+    const texts = main.received.filter((m) => m.type === 'answer-text');
+    expect(texts).toEqual([
+      { type: 'answer-text', id: (response as { id: number }).id, text: '체크인은 ' },
+      { type: 'answer-text', id: (response as { id: number }).id, text: '오후 3시예요.' },
+    ]);
+    expect(main.received.indexOf(response as FromWorker)).toBeGreaterThan(
+      main.received.indexOf(texts[1] as FromWorker),
+    );
+  });
+
+  it('reports a missing model as model-not-installed', async () => {
+    harness = new Harness();
+    start();
+    answerModel.missing = true;
+
+    const result = await main.call({ method: 'answer', prompt: { system: '', user: '' } });
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'model-not-installed' } });
+  });
+
+  it('loads the answer model on prepareAnswer, and reports a missing one', async () => {
+    harness = new Harness();
+    start();
+
+    expect(await main.call({ method: 'prepareAnswer' })).toEqual({ ok: true, value: null });
+    expect(answerModel.prepared).toBe(1);
+
+    answerModel.missing = true;
+    expect(await main.call({ method: 'prepareAnswer' })).toMatchObject({
+      ok: false,
+      error: { code: 'model-not-installed' },
+    });
+  });
+
   it('answers an include with the queued job and forwards the job events', async () => {
     harness = new Harness();
     harness.write('메모.md', '제주 숙소 체크인은 오후 세 시부터다.');
@@ -206,6 +298,7 @@ describe('the indexing worker host', () => {
       port: main.port,
       store: harness.store,
       embedder: harness.embedder,
+      answerModel: new FakeAnswerModel(),
       idleMs: IDLE_MS,
       exit: () => {
         main.exits += 1;

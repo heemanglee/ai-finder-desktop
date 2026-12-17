@@ -3,13 +3,6 @@ import type { LlamaEmbeddingContext, LlamaModel } from 'node-llama-cpp';
 import type { Embedder } from './embedder';
 
 /**
- * File name of the KURE-v1 embedding model in the app's model folder (Q8_0
- * GGUF, about 0.6 GB). Downloading and verifying it belongs to the model
- * installer (AIF-37).
- */
-export const EMBEDDING_MODEL_FILE = 'KURE-v1-Q8_0.gguf';
-
-/**
  * Tokens per embedding call. A chunk has at most 800 characters, which stays
  * under 1,000 tokens even for text without Korean.
  */
@@ -28,10 +21,22 @@ export class ModelNotInstalledError extends Error {
  */
 export class LlamaEmbedder implements Embedder {
   private loading: Promise<{ model: LlamaModel; context: LlamaEmbeddingContext }> | undefined;
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly modelPath: string) {}
 
-  async embed(texts: string[]): Promise<Float32Array[]> {
+  /**
+   * Calls run one after another on the one embedding context: a question's
+   * embedding (AIF-43) waits for the job's current batch instead of using the
+   * context at the same time.
+   */
+  embed(texts: string[]): Promise<Float32Array[]> {
+    const run = this.queue.then(() => this.embedNow(texts));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async embedNow(texts: string[]): Promise<Float32Array[]> {
     const { context } = await this.load();
     const vectors: Float32Array[] = [];
     for (const text of texts) {

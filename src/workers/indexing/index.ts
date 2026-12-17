@@ -3,9 +3,11 @@
 // through the messages in protocol.ts.
 import { mkdirSync } from 'node:fs';
 import { join, sep } from 'node:path';
+import { LlamaAnswerModel } from './answer-model';
 import { startHost } from './host';
 import { IndexStore } from './index-store';
-import { EMBEDDING_MODEL_FILE, LlamaEmbedder } from './llama-embedder';
+import { LlamaEmbedder } from './llama-embedder';
+import { ANSWER_MODEL_FILE, EMBEDDING_MODEL_FILE } from './model-files';
 
 const dataDir = process.argv[2];
 if (!dataDir)
@@ -14,6 +16,7 @@ mkdirSync(dataDir, { recursive: true });
 
 const store = new IndexStore(join(dataDir, 'index.db'), { separator: sep === '\\' ? '\\' : '/' });
 const embedder = new LlamaEmbedder(join(dataDir, 'models', EMBEDDING_MODEL_FILE));
+const answerModel = new LlamaAnswerModel(join(dataDir, 'models', ANSWER_MODEL_FILE));
 
 startHost({
   port: {
@@ -28,8 +31,11 @@ startHost({
   },
   store,
   embedder,
+  answerModel,
   exit: () => {
     store.close();
-    void embedder.dispose().finally(() => process.exit(0));
+    void Promise.allSettled([embedder.dispose(), answerModel.dispose()]).finally(() =>
+      process.exit(0),
+    );
   },
 });
