@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, screen, utilityProcess } from 'electron';
 import { localAnswerGenerator } from './assistant/answer-generator';
 import { modelsInstalledIn, registerAssistantIpc } from './assistant/assistant-ipc';
 import { AssistantService } from './assistant/assistant-service';
+import { Conversations } from './assistant/conversations';
 import { registerBrowseIpc } from './files/browse-ipc';
 import { registerWatchIpc } from './files/watch-ipc';
 import { IndexingWorker } from './indexing-worker';
@@ -37,6 +38,7 @@ registerAssistantIpc(
     modelsInstalled: () => modelsInstalledIn(app.getPath('userData')),
     searchBodies: (request) => indexingWorker.request({ method: 'search', ...request }),
     answers: localAnswerGenerator(indexingWorker),
+    conversations: new Conversations(indexingWorker),
   }),
 );
 

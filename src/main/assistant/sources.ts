@@ -42,7 +42,7 @@ export function matchNames(
 }
 
 /** The OS file number of a path, without following a link, or undefined when it is gone. */
-async function fileIdAt(path: string): Promise<FileId | undefined> {
+export async function fileIdAt(path: string): Promise<FileId | undefined> {
   try {
     const info = await lstat(path, { bigint: true });
     return `${info.dev.toString()}:${info.ino.toString()}` as FileId;

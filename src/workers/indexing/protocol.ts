@@ -1,3 +1,4 @@
+import type { ConversationSummary, Source } from '../../shared/assistant';
 import type { Result } from '../../shared/result';
 import type { IncludedItem, IndexEvent, IndexJob } from '../../shared/search-scope';
 
@@ -39,7 +40,57 @@ export type WorkerCall =
   | ({ method: 'search' } & BodySearchRequest)
   /** Starts loading the answer model when a question is asked (AIF-43). */
   | { method: 'prepareAnswer' }
-  | { method: 'answer'; prompt: AnswerPrompt };
+  | { method: 'answer'; prompt: AnswerPrompt }
+  /** Saved conversations (AIF-39). They live in the index database, which only the worker opens. */
+  | { method: 'conversationRoot'; conversationId: string }
+  | { method: 'saveQuestion'; record: QuestionRecord }
+  | { method: 'saveAnswer'; turnId: number; answer: string; sources: Source[] }
+  | { method: 'conversations' }
+  | { method: 'conversation'; conversationId: string };
+
+/**
+ * A question to save as an `incomplete` turn. With `conversationId` it goes
+ * on that conversation; without it, it starts one with `title` and `rootPath`.
+ */
+export type QuestionRecord = {
+  question: string;
+  /** ISO 8601. It also becomes the conversation's `lastAskedAt`. */
+  askedAt: string;
+  attachedNames: string[];
+} & ({ conversationId: string } | { title: string; rootPath: string });
+
+/** Where a saved question went. `turnId` is used to save its answer. */
+export interface SavedQuestion {
+  conversationId: string;
+  turnId: number;
+}
+
+/**
+ * A saved source with what the index knows of its file now. Main checks the
+ * file on disk and fills in `fileState` from this (preload API, "근거 파일 상태").
+ */
+export interface LocatedSource {
+  /** The source as saved with the answer. */
+  saved: Source;
+  /** The saved `fileId` after following the id change records once. */
+  currentFileId: string;
+  /** The path of `currentFileId` in the published index, or undefined when it is not indexed. */
+  indexedPath: string | undefined;
+}
+
+interface StoredQuestion {
+  question: string;
+  askedAt: string;
+  attachedNames: string[];
+}
+
+export type StoredTurn =
+  | (StoredQuestion & { status: 'answered'; answer: string; sources: LocatedSource[] })
+  | (StoredQuestion & { status: 'incomplete' });
+
+export interface StoredConversation extends ConversationSummary {
+  turns: StoredTurn[];
+}
 
 /**
  * A body search for a question (AIF-43). Only published files at or under the
@@ -95,6 +146,11 @@ export interface WorkerCallResults {
   prepareAnswer: null;
   /** The whole answer. Its text also streams as `answer-text` messages while it is written. */
   answer: string;
+  conversationRoot: string;
+  saveQuestion: SavedQuestion;
+  saveAnswer: null;
+  conversations: ConversationSummary[];
+  conversation: StoredConversation;
 }
 
 export type ToWorker =

@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
+import { ConversationStore } from './conversation-store';
 import type { IncludedItem } from '../../shared/search-scope';
 import { unpackedPath } from './unpacked-path';
 
@@ -125,6 +126,8 @@ export class IndexStore {
   private readonly db: Database.Database;
   private readonly separator: '/' | '\\';
   private readonly dimensions: number;
+  /** Saved conversations, in the same database file as the index (AIF-39). */
+  readonly conversations: ConversationStore;
 
   constructor(
     filename: string,
@@ -137,6 +140,7 @@ export class IndexStore {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('foreign_keys = ON');
     this.createSchema();
+    this.conversations = new ConversationStore(this.db);
   }
 
   close(): void {

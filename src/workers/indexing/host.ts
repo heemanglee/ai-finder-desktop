@@ -1,6 +1,7 @@
 import type { Result } from '../../shared/result';
 import type { AnswerModel } from './answer-model';
 import type { Embedder } from './embedder';
+import { conversationCall } from './conversation-store';
 import { EngineError, IndexingEngine } from './engine';
 import type { FileSystem } from './file-system';
 import type { IndexStore } from './index-store';
@@ -138,6 +139,12 @@ async function call(context: CallContext, request: WorkerCall): Promise<Result<u
           ok: true,
           value: await context.answerModel.write(request.prompt, context.onAnswerText),
         };
+      case 'conversationRoot':
+      case 'saveQuestion':
+      case 'saveAnswer':
+      case 'conversations':
+      case 'conversation':
+        return conversationCall(context.store.conversations, context.store, request);
     }
   } catch (error) {
     if (error instanceof ModelNotInstalledError)

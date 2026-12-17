@@ -181,6 +181,18 @@ describe('the main-side indexing worker client', () => {
     expect(child.killed).toBe(false);
   });
 
+  it('fails requests after quit without starting a worker', async () => {
+    const { worker, processes } = setup();
+    void worker.request({ method: 'refresh' });
+    worker.stop();
+
+    await expect(worker.request({ method: 'conversations' })).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'internal' },
+    });
+    expect(processes).toHaveLength(1);
+  });
+
   it('does nothing on quit when no worker is running', () => {
     const { worker, processes } = setup();
     worker.stop();
