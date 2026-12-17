@@ -54,8 +54,10 @@ export interface SortOrder {
 /** Folders first, then by name. The order a folder opens in. */
 export const DEFAULT_SORT: SortOrder = { key: 'name', direction: 'ascending', chosen: false };
 
-const byName = (a: FileEntry, b: FileEntry) =>
-  a.name.localeCompare(b.name, 'ko', { numeric: true });
+/** Korean order, numbers compared by value: the order of the 이름 column. */
+export const compareNames = (a: string, b: string) => a.localeCompare(b, 'ko', { numeric: true });
+
+const byName = (a: FileEntry, b: FileEntry) => compareNames(a.name, b.name);
 
 const COMPARE: Record<SortKey, (a: FileEntry, b: FileEntry) => number> = {
   name: byName,
