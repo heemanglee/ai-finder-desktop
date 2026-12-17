@@ -41,10 +41,18 @@ function startsWith(bytes: Uint8Array, prefix: readonly number[]): boolean {
   return prefix.length > 0 && prefix.every((byte, index) => bytes[index] === byte);
 }
 
-/** Decodes strictly, or returns undefined. The decoders drop a leading byte order mark. */
-function strictDecode(encoding: TextEncodingName, bytes: Uint8Array): string | undefined {
+/**
+ * Decodes strictly, or returns undefined. The decoders drop a leading byte
+ * order mark. With `cut`, a character the bytes end in the middle of is left
+ * out instead of failing; any other invalid byte still fails.
+ */
+function strictDecode(
+  encoding: TextEncodingName,
+  bytes: Uint8Array,
+  cut = false,
+): string | undefined {
   try {
-    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    return new TextDecoder(encoding, { fatal: true }).decode(bytes, { stream: cut });
   } catch {
     return undefined;
   }
@@ -76,14 +84,18 @@ function lineBreakOf(text: string): LineBreak {
 /**
  * Decodes a text file, or returns undefined when it is in none of the
  * supported encodings (a binary file, or another encoding such as Shift_JIS).
+ *
+ * `cut` says the bytes are only the start of the file (`files.preview`). A
+ * character cut off at the end is then dropped, so the start of a large file
+ * decodes the way the whole file would.
  */
-export function decodeText(bytes: Uint8Array): DecodedText | undefined {
+export function decodeText(bytes: Uint8Array, { cut = false } = {}): DecodedText | undefined {
   const withBom = (['utf-8', 'utf-16le', 'utf-16be'] as const).find((encoding) =>
     startsWith(bytes, BOMS[encoding]),
   );
   const candidates: TextEncodingName[] = withBom ? [withBom] : ['utf-8', 'euc-kr'];
   for (const encoding of candidates) {
-    const raw = strictDecode(encoding, bytes);
+    const raw = strictDecode(encoding, bytes, cut);
     if (raw === undefined) continue;
     return {
       text: raw.replace(/\r\n?/g, '\n'),

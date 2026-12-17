@@ -1,4 +1,10 @@
-import type { FileEntry, FolderListing, TextFile, TransferRequest } from '../../shared/files';
+import type {
+  FileEntry,
+  FilePreview,
+  FolderListing,
+  TextFile,
+  TransferRequest,
+} from '../../shared/files';
 import type { Result } from '../../shared/result';
 import { fail, ok } from './result';
 import type { MockSearchScope } from './search-scope';
@@ -30,6 +36,21 @@ export class MockFiles {
     if (!node) return fail('not-found', `No file at ${path}.`, path);
     if (node.folder) return fail('invalid-input', `${path} is a folder.`, path);
     return ok({ path, text: node.body, modifiedAt: node.modifiedAt });
+  }
+
+  /**
+   * The rules of main's `files.preview`: the first 4,096 bytes of a text file,
+   * without a character cut off at the end, and `none` for other files. The
+   * sample holds no image data, so images and PDFs give `none`, as main does
+   * when the OS makes no thumbnail.
+   */
+  preview(path: string): Result<FilePreview> {
+    const node = this.tree.find(path);
+    if (!node) return fail('not-found', `No file at ${path}.`, path);
+    if (node.folder) return fail('invalid-input', `${path} is a folder.`, path);
+    if (!PREVIEW_TEXT_EXTENSIONS.has(extensionOf(node.name))) return ok({ kind: 'none' });
+    const start = new TextEncoder().encode(node.body).subarray(0, PREVIEW_TEXT_BYTES);
+    return ok({ kind: 'text', text: new TextDecoder().decode(start, { stream: true }) });
   }
 
   writeText(file: TextFile): Result<FileEntry> {
@@ -189,6 +210,17 @@ function isValidName(name: string): boolean {
   return (
     name.length > 0 && name.length <= 255 && !/[/\\]/.test(name) && name !== '.' && name !== '..'
   );
+}
+
+/** How much of a text file main's preview reads (`PREVIEW_TEXT_BYTES` in src/main/text/limits.ts). */
+const PREVIEW_TEXT_BYTES = 4_096;
+
+/** The extensions main previews as text, the same as the renderer's `isEditable`. */
+const PREVIEW_TEXT_EXTENSIONS = new Set(['md', 'html', 'css', 'js', 'txt']);
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
 /** Now, or one millisecond after `previous`, so a save always changes the modification time. */

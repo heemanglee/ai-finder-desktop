@@ -19,3 +19,16 @@
  * can be edited. Slower Windows laptops were not measured.
  */
 export const MAX_EDITOR_FILE_BYTES = 800_000;
+
+/**
+ * How much of a text file `files.preview` reads, in bytes: enough to fill quick
+ * look and the preview column, and one read even for a large file (preview API
+ * contract "미리보기 데이터 `files.preview`", AIF-21).
+ */
+export const PREVIEW_TEXT_BYTES = 4_096;
+
+/**
+ * The longest edge of an image preview, in pixels. It fills the gallery's
+ * large preview while keeping a photo's PNG data URL around 1 MB or less.
+ */
+export const PREVIEW_THUMBNAIL_MAX_EDGE = 512;
