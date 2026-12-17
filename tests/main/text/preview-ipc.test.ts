@@ -112,7 +112,7 @@ describe('registerPreviewIpc', () => {
     const result = (await electron.handlers.get(IPC.files.preview)?.({}, path)) as Result<unknown>;
 
     expect(electron.thumbnails).toEqual([
-      { path: realpathSync(path), size: { width: 512, height: 512 } },
+      { path: realpathSync.native(path), size: { width: 512, height: 512 } },
     ]);
     // The thumbnail's PNG is read back, so its size is in pixels before it is shrunk.
     expect(electron.readBack).toEqual(['1024 px of a 512 pt thumbnail']);
