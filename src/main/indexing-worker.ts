@@ -28,18 +28,26 @@ export class IndexingWorker {
   private stopping = new Set<WorkerProcess>();
   private nextId = 1;
   private readonly pending = new Map<number, (result: Result<unknown>) => void>();
+  /** Where the answer text of an `answer` request goes while it is written. */
+  private readonly answerText = new Map<number, (text: string) => void>();
   private readonly eventListeners: ((event: IndexEvent) => void)[] = [];
   private readonly exitListeners: ExitListener[] = [];
 
   constructor(private readonly spawn: () => WorkerProcess) {}
 
+  /**
+   * Sends a request and resolves with its Result. `onAnswerText` receives the
+   * text an `answer` request streams before it resolves.
+   */
   request<M extends WorkerCall['method']>(
     call: Extract<WorkerCall, { method: M }>,
+    onAnswerText?: (text: string) => void,
   ): Promise<Result<WorkerCallResults[M]>> {
     const child = this.start();
     const id = this.nextId++;
     return new Promise((resolve) => {
       this.pending.set(id, resolve as (result: Result<unknown>) => void);
+      if (onAnswerText) this.answerText.set(id, onAnswerText);
       child.postMessage({ type: 'request', id, ...call });
     });
   }
@@ -82,9 +90,13 @@ export class IndexingWorker {
       case 'response': {
         const resolve = this.pending.get(message.id);
         this.pending.delete(message.id);
+        this.answerText.delete(message.id);
         resolve?.(message.result);
         return;
       }
+      case 'answer-text':
+        this.answerText.get(message.id)?.(message.text);
+        return;
       case 'event':
         for (const listener of this.eventListeners) listener(message.event);
         return;
@@ -113,6 +125,7 @@ export class IndexingWorker {
           error: { code: 'internal', message: 'The indexing worker stopped.' },
         });
       this.pending.clear();
+      this.answerText.clear();
     }
     for (const listener of this.exitListeners) listener(expected);
   }

@@ -1,0 +1,133 @@
+import { randomUUID } from 'node:crypto';
+import type { AnswerEvent, AskRequest, AskStarted } from '../../shared/assistant';
+import { questionTerms } from '../../shared/question-terms';
+import type { Result } from '../../shared/result';
+import type { BodySearchRequest, BodySearchResult } from '../../workers/indexing/protocol';
+import type { AnswerGenerator } from './answer-generator';
+import { NOTHING_FOUND_ANSWER, answerPrompt } from './answer-prompt';
+import { type Candidate, collectCandidates } from './candidates';
+import { ConversationFolders } from './conversations';
+import { SentenceStream } from './sentences';
+import { buildSources, matchNames } from './sources';
+
+export interface AssistantDeps {
+  /** Whether both models are in the model folder. Questions need both. */
+  modelsInstalled(): Promise<boolean>;
+  /** The body search in the indexing worker. */
+  searchBodies(request: BodySearchRequest): Promise<Result<BodySearchResult>>;
+  answers: AnswerGenerator;
+  collectCandidates?: (rootPath: string, attachedPaths: readonly string[]) => Promise<Candidate[]>;
+  conversations?: ConversationFolders;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Answers `assistant.ask` (AIF-43). `ask` returns the request id right away,
+ * and the work goes on in the background, reported through `emit` in this
+ * order (preload API, "답변 진행 개수"):
+ *
+ * 1. `stage: 'scope'`, then the files whose names are compared are listed.
+ *    A failure here sends `failed` without `match`.
+ * 2. `stage: 'match'` with their count, then names are compared in main and
+ *    document text is searched in the indexing worker (keyword and vector).
+ * 3. `stage: 'answer'`, the `sources`, the answer a sentence at a time as
+ *    `answer-delta`, and `done`. With no source the answer says nothing was
+ *    found and no model is asked. A failure after the sources sends `failed`.
+ */
+export class AssistantService {
+  private readonly conversations: ConversationFolders;
+  private readonly collect: NonNullable<AssistantDeps['collectCandidates']>;
+
+  constructor(private readonly deps: AssistantDeps) {
+    this.conversations = deps.conversations ?? new ConversationFolders();
+    this.collect =
+      deps.collectCandidates ?? ((root, attached) => collectCandidates(root, attached));
+  }
+
+  /** Starts answering a validated request. Events go to `emit` after this resolves. */
+  async ask(request: AskRequest, emit: (event: AnswerEvent) => void): Promise<Result<AskStarted>> {
+    if (!(await this.deps.modelsInstalled()))
+      return {
+        ok: false,
+        error: { code: 'model-not-installed', message: 'The search models are not installed.' },
+      };
+    const begun = this.conversations.begin(request.conversationId, request.rootPath);
+    if (!begun.ok) return begun;
+    const { conversationId, rootPath } = begun.value;
+    const requestId = randomUUID();
+    // Start after the reply, so the renderer knows the request id before its first event.
+    setTimeout(() => {
+      void this.answer(requestId, { ...request, rootPath }, emit).catch((error: unknown) => {
+        emit({ type: 'failed', requestId, message: messageOf(error) });
+      });
+    }, 0);
+    return { ok: true, value: { requestId, conversationId } };
+  }
+
+  private async answer(
+    requestId: string,
+    request: AskRequest,
+    emit: (event: AnswerEvent) => void,
+  ): Promise<void> {
+    const { rootPath, attachedPaths } = request;
+    const question = request.question.trim();
+    const failed = (message: string) => {
+      emit({ type: 'failed', requestId, message });
+    };
+
+    emit({ type: 'stage', requestId, stage: 'scope' });
+    let candidates: Candidate[];
+    try {
+      candidates = await this.collect(rootPath, attachedPaths);
+    } catch (error) {
+      failed(`The search scope could not be read: ${messageOf(error)}`);
+      return;
+    }
+    emit({ type: 'stage', requestId, stage: 'match', candidateCount: candidates.length });
+
+    const terms = questionTerms(question);
+    const attachedFiles = new Set(attachedPaths);
+    const body = await this.deps.searchBodies({
+      question,
+      terms,
+      within: [rootPath, ...attachedPaths],
+      attachedFiles: candidates
+        .filter((candidate) => attachedFiles.has(candidate.path))
+        .map((c) => c.path),
+    });
+    if (!body.ok) {
+      failed(`${body.error.code}: ${body.error.message}`);
+      return;
+    }
+    const found = await buildSources({
+      rootPath,
+      attachedPaths,
+      body: body.value,
+      names: matchNames(candidates, terms),
+    });
+
+    emit({ type: 'stage', requestId, stage: 'answer' });
+    emit({ type: 'sources', requestId, sources: found.map((item) => item.source) });
+    if (found.length === 0) {
+      emit({ type: 'answer-delta', requestId, text: NOTHING_FOUND_ANSWER });
+      emit({ type: 'done', requestId });
+      return;
+    }
+
+    const sentences = new SentenceStream();
+    const written = await this.deps.answers.write(answerPrompt(question, found), (text) => {
+      for (const sentence of sentences.push(text))
+        emit({ type: 'answer-delta', requestId, text: sentence });
+    });
+    if (!written.ok) {
+      failed(`${written.error.code}: ${written.error.message}`);
+      return;
+    }
+    const rest = sentences.flush();
+    if (rest !== '') emit({ type: 'answer-delta', requestId, text: rest });
+    emit({ type: 'done', requestId });
+  }
+}

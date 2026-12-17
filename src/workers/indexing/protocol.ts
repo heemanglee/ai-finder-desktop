@@ -22,7 +22,48 @@ export type WorkerCall =
   | { method: 'fileChanged'; change: FileChange }
   | { method: 'refresh' }
   | { method: 'cancelJob'; jobId: string }
-  | { method: 'confirmJob'; jobId: string };
+  | { method: 'confirmJob'; jobId: string }
+  | ({ method: 'search' } & BodySearchRequest)
+  | { method: 'answer'; prompt: AnswerPrompt };
+
+/**
+ * A body search for a question (AIF-43). Only published files at or under the
+ * `within` paths that are in the search scope are searched.
+ */
+export interface BodySearchRequest {
+  /** The question, embedded for the vector search. */
+  question: string;
+  /** Words from the question for the keyword search. */
+  terms: string[];
+  /** The conversation's folder and the attached items. */
+  within: string[];
+  /** Attached files, whose first chunk is returned when they did not match. */
+  attachedFiles: string[];
+}
+
+/** A published document that matched the question. */
+export interface BodyHit {
+  /** The OS file number, the same value as the file's `FileId`. */
+  fileKey: string;
+  path: string;
+  /** The chunk that matched best. */
+  excerpt: string;
+  /** Question terms the excerpt contains. */
+  matchedTerms: string[];
+}
+
+export interface BodySearchResult {
+  /** Best match first. */
+  hits: BodyHit[];
+  /** The first chunk of attached files that are indexed but did not match. */
+  attachedLeads: BodyHit[];
+}
+
+/** What the answer model is asked: instructions and the question with its sources. */
+export interface AnswerPrompt {
+  system: string;
+  user: string;
+}
 
 /** What each call resolves to. */
 export interface WorkerCallResults {
@@ -34,6 +75,9 @@ export interface WorkerCallResults {
   refresh: IndexJob;
   cancelJob: null;
   confirmJob: IndexJob;
+  search: BodySearchResult;
+  /** The whole answer. Its text also streams as `answer-text` messages while it is written. */
+  answer: string;
 }
 
 export type ToWorker =
@@ -44,6 +88,8 @@ export type ToWorker =
 export type FromWorker =
   | { type: 'response'; id: number; result: Result<unknown> }
   | { type: 'event'; event: IndexEvent }
+  /** Text of the answer the request `id` is writing, as the model produces it. */
+  | { type: 'answer-text'; id: number; text: string }
   /**
    * No job has run for the idle time. Main replies with `shutdown` unless it
    * has a request in flight, so the process exits and the model is unloaded.

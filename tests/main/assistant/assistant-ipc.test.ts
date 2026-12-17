@@ -1,0 +1,99 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  type AssistantIpcMainLike,
+  modelsInstalledIn,
+  registerAssistantIpc,
+} from '../../../src/main/assistant/assistant-ipc';
+import { AssistantService } from '../../../src/main/assistant/assistant-service';
+import type { AnswerEvent } from '../../../src/shared/assistant';
+import { IPC } from '../../../src/shared/ipc-channels';
+import { ANSWER_MODEL_FILE, EMBEDDING_MODEL_FILE } from '../../../src/workers/indexing/model-files';
+
+type Handler = Parameters<AssistantIpcMainLike['handle']>[1];
+
+function setup() {
+  const handlers = new Map<string, Handler>();
+  const searched: unknown[] = [];
+  const service = new AssistantService({
+    modelsInstalled: () => Promise.resolve(true),
+    searchBodies: (request) => {
+      searched.push(request);
+      return Promise.resolve({ ok: true, value: { hits: [], attachedLeads: [] } });
+    },
+    answers: { write: () => Promise.resolve({ ok: true, value: '' }) },
+    collectCandidates: () => Promise.resolve([]),
+  });
+  registerAssistantIpc({ handle: (channel, listener) => handlers.set(channel, listener) }, service);
+  const sent: { channel: string; payload: AnswerEvent }[] = [];
+  let destroyed = false;
+  const sender = {
+    send: (channel: string, payload: AnswerEvent) => sent.push({ channel, payload }),
+    isDestroyed: () => destroyed,
+  };
+  const ask = (request: unknown) => handlers.get(IPC.assistant.ask)?.({ sender }, request);
+  return { ask, sent, searched, destroy: () => (destroyed = true) };
+}
+
+const root = process.platform === 'win32' ? 'C:\\사용자\\문서' : '/Users/me/문서';
+
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+}
+
+describe('assistant IPC', () => {
+  it('rejects invalid input, including relative paths, without searching', async () => {
+    const { ask, searched } = setup();
+    for (const request of [
+      undefined,
+      { rootPath: root, attachedPaths: [], question: '   ' },
+      { rootPath: '문서', attachedPaths: [], question: '질문' },
+      { rootPath: root, attachedPaths: ['../a.md'], question: '질문' },
+    ])
+      expect(await ask(request)).toMatchObject({
+        ok: false,
+        error: { code: 'invalid-input' },
+      });
+    expect(searched).toEqual([]);
+  });
+
+  it('sends the answer events only to the window that asked, on the assistant event channel', async () => {
+    const { ask, sent } = setup();
+    const started = (await ask({ rootPath: root, attachedPaths: [], question: '질문' })) as {
+      ok: true;
+      value: { requestId: string };
+    };
+    expect(started.ok).toBe(true);
+    await until(() => sent.length > 0);
+    expect(sent[0]).toEqual({
+      channel: IPC.assistant.event,
+      payload: { type: 'stage', requestId: started.value.requestId, stage: 'scope' },
+    });
+  });
+
+  it('stops sending to a window that closed', async () => {
+    const { ask, sent, destroy } = setup();
+    destroy();
+    await ask({ rootPath: root, attachedPaths: [], question: '질문' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('modelsInstalledIn', () => {
+  it('needs both the embedding and the answer model in the model folder', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'aif-models-'));
+    try {
+      await expect(modelsInstalledIn(dir)).resolves.toBe(false);
+      await mkdir(join(dir, 'models'));
+      await writeFile(join(dir, 'models', EMBEDDING_MODEL_FILE), '');
+      await expect(modelsInstalledIn(dir)).resolves.toBe(false);
+      await writeFile(join(dir, 'models', ANSWER_MODEL_FILE), '');
+      await expect(modelsInstalledIn(dir)).resolves.toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
