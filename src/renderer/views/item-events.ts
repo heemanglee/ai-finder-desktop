@@ -1,6 +1,7 @@
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { DragEvent, KeyboardEvent, MouseEvent } from 'react';
 import type { FileEntry } from '../../shared/files';
 import { aiFinder } from '../api';
+import { endItemDrag, startItemDrag } from '../drag';
 import { clickSelectMode } from '../shortcuts';
 import { useViewStore } from '../store/view-store';
 
@@ -53,5 +54,11 @@ export function itemProps(entry: FileEntry, scope = '') {
     onDoubleClick: (event: MouseEvent) => {
       if (!onDisclosure(event)) useViewStore.getState().open(entry);
     },
+    // Dropping an item on the panel attaches it to the next question.
+    draggable: true,
+    onDragStart: (event: DragEvent) => {
+      startItemDrag(entry, event);
+    },
+    onDragEnd: endItemDrag,
   };
 }

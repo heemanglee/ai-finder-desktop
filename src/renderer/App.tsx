@@ -3,6 +3,7 @@ import { FileView } from './FileView';
 import { IconSprite } from './Icon';
 import { PathBar } from './PathBar';
 import { aiFinder } from './api';
+import { Panel } from './panel/Panel';
 import { shortcutAction } from './shortcuts';
 import { Sidebar } from './Sidebar';
 import { useBrowserStore } from './store/browser-store';
@@ -19,7 +20,6 @@ const KEEPS_SELECTION = '[data-path], button, th, .preview-column, .stage';
  * prototype CSS and the visual reference tests apply unchanged.
  */
 export function App() {
-  const panelOpen = useUiStore((state) => state.panelOpen);
   const start = useBrowserStore((state) => state.start);
 
   useEffect(() => {
@@ -84,7 +84,7 @@ export function App() {
             >
               <FileView />
             </article>
-            <aside id="panel" aria-label="파일 도우미" hidden={!panelOpen}></aside>
+            <Panel />
           </div>
           <nav id="path" className="pathbar" aria-label="경로">
             <PathBar />
