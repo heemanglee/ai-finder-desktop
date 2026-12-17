@@ -28,11 +28,16 @@ interface Size {
  *
  * `workArea` is the screen without the taskbar or menu bar. A window that does
  * not fit is made smaller to fit it, but never smaller than the minimum size.
+ *
+ * `hiddenForTests` is for a window that tests drive without ever showing it. Chromium
+ * slows timers and rendering in a page it considers in the background, so that window
+ * turns the slowdown off.
  */
 export function createWindowOptions(
   platform: NodeJS.Platform,
   preloadPath: string,
   workArea: Size,
+  hiddenForTests = false,
 ): BrowserWindowConstructorOptions {
   return {
     width: fit(WINDOW_SIZE.width, workArea.width, MIN_WINDOW_SIZE.width),
@@ -46,6 +51,7 @@ export function createWindowOptions(
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      ...(hiddenForTests ? { backgroundThrottling: false } : {}),
     },
   };
 }

@@ -45,6 +45,8 @@ Some tests are slow or need files that are not in the repository, so they run on
 | `AIF_MODEL_PATH=<KURE-v1-Q8_0.gguf> npm test`              | The KURE-v1 embedder with the real model file                                                                     |
 | `AIF_MODEL_PATH=<KURE-v1-Q8_0.gguf> npm run test:electron` | Builds the app and checks in Electron that main and the renderer stay responsive while the worker processes files |
 
+`AIF_TEST_HIDE_WINDOW=1` keeps the app out of sight: the window is never shown, and on macOS the app has no Dock icon and never takes the focus. Playwright still drives, clicks, and screenshots the page. `test:electron` and `test:package` set it by default (`AIF_TEST_HIDE_WINDOW=0` shows the window). Set it too in any script that launches Electron to check the app. The renderer UI tests and `npm run visual` already run in headless Chromium.
+
 Before each commit, the pre-commit hook runs ESLint and Prettier on staged files, then the type check and the process boundary check. A failed check stops the commit. On every pull request and every push to `main`, GitHub Actions runs `.github/workflows/check.yml`, which runs all of the checks.
 
 ## Running the app

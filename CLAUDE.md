@@ -20,6 +20,7 @@
 - `npm install` 후 Husky pre-commit 훅이 ESLint·Prettier(스테이징된 파일), 타입 검사, 프로세스 경계 검사를 실행한다. `--no-verify`로 건너뛰지 않는다.
 - PR을 만들기 전에 `npm run check`를 통과시킨다. GitHub Actions도 PR과 `main` push마다 같은 검사를 실행한다.
 - `npm run check`는 renderer 개발 서버를 띄워 Playwright 화면 테스트(`npm run test:ui`, `tests/ui/`)도 실행한다. 처음 한 번 `npx playwright install chromium`이 필요하다.
+- 테스트와 확인 스크립트에서 Electron 앱을 띄울 때는 `AIF_TEST_HIDE_WINDOW=1`을 켠다. 창을 보이지 않게 하고 macOS에서 Dock 아이콘과 포커스를 가져가지 않아 사용자의 작업을 방해하지 않는다. `test:electron`과 `test:package` 설정은 기본으로 켜고(`AIF_TEST_HIDE_WINDOW=0`이면 보인다), 직접 `electron.launch`나 `npm run dev`로 띄우는 확인 스크립트는 환경 변수에 직접 넣는다. renderer 화면 테스트와 `npm run visual`은 headless Chromium이라 창이 뜨지 않는다.
 - 검사 규칙을 끄거나 낮추지 않는다. 예외가 꼭 필요하면 해당 줄에만 이유와 함께 적용하고 사용자에게 알린다.
 
 ## 프로세스 경계
