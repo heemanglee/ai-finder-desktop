@@ -1,5 +1,5 @@
 import { access } from 'node:fs/promises';
-import type { LlamaContext, LlamaModel } from 'node-llama-cpp';
+import type { LlamaContext, LlamaContextSequence, LlamaModel } from 'node-llama-cpp';
 import { ModelNotInstalledError } from './llama-embedder';
 import type { AnswerPrompt } from './protocol';
 
@@ -29,6 +29,13 @@ const ANSWER_IDLE_MS = 3 * 60 * 1000;
 interface Loaded {
   model: LlamaModel;
   context: LlamaContext;
+  /**
+   * The context has room for one sequence, and every answer is written on it.
+   * A disposed sequence is not given back to the context right away, so asking
+   * the context for a new one per answer fails with "No sequences left" when
+   * the next question is already waiting.
+   */
+  sequence: LlamaContextSequence;
 }
 
 /**
@@ -81,11 +88,14 @@ export class LlamaAnswerModel implements AnswerModel {
   }
 
   private async writeNow(prompt: AnswerPrompt, onText: (text: string) => void): Promise<string> {
-    const { context } = await this.load();
+    const { sequence } = await this.load();
     const { LlamaChatSession, QwenChatWrapper } = await import('node-llama-cpp');
-    const sequence = context.getSequence();
+    // Each question starts from an empty sequence, so an earlier answer, even
+    // one that failed partway, is not part of this one.
+    await sequence.clearHistory();
     const session = new LlamaChatSession({
       contextSequence: sequence,
+      autoDisposeSequence: false,
       systemPrompt: prompt.system,
       // `discourage` and a zero thought budget keep the model from thinking.
       chatWrapper: new QwenChatWrapper({ variation: '3.5', thoughts: 'discourage' }),
@@ -97,7 +107,7 @@ export class LlamaAnswerModel implements AnswerModel {
         onTextChunk: onText,
       });
     } finally {
-      session.dispose({ disposeSequence: true });
+      session.dispose({ disposeSequence: false });
     }
   }
 
@@ -126,7 +136,7 @@ export class LlamaAnswerModel implements AnswerModel {
     const { getLlama } = await import('node-llama-cpp');
     const llama = await getLlama();
     const model = await llama.loadModel({ modelPath: this.modelPath });
-    const context = await model.createContext({ contextSize: CONTEXT_TOKENS });
-    return { model, context };
+    const context = await model.createContext({ contextSize: CONTEXT_TOKENS, sequences: 1 });
+    return { model, context, sequence: context.getSequence() };
   }
 }
