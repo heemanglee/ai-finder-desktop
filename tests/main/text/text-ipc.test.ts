@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TextFiles } from '../../../src/main/text/text-files';
 import { registerTextHandlers, registerTextIpc } from '../../../src/main/text/text-ipc';
@@ -51,6 +51,15 @@ describe('registerTextHandlers', () => {
     const file = value(await invoke<TextFile>(IPC.files.readText, path));
     value(await invoke(IPC.files.writeText, { ...file, text: 'new' }));
     expect(readFileSync(path, 'utf8')).toBe('new');
+  });
+
+  it('returns not-text through the channel for a file that is not text', async () => {
+    const path = tree.path('image.txt');
+    writeFileSync(path, Uint8Array.from([0x41, 0xc3, 0x28, 0xff]));
+    expect(errorOf(await invoke(IPC.files.readText, path))).toMatchObject({
+      code: 'not-text',
+      path,
+    });
   });
 
   it('returns invalid-input for input that fails validation, before touching the disk', async () => {

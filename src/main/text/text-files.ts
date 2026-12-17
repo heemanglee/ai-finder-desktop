@@ -109,6 +109,9 @@ async function readBytes(
  *   `encoding.ts`).
  * - Files over `MAX_EDITOR_FILE_BYTES`, before or after the edit, are
  *   `too-large`.
+ * - A file that is not text in UTF-8, UTF-16, or EUC-KR is `not-text` when
+ *   read. A save never returns `not-text`: a file that decoded when it was
+ *   read and no longer does has changed, so the save is `modified-on-disk`.
  * - A save is refused with `modified-on-disk` when the file's modification
  *   time is not the `modifiedAt` the editor sent, or when its contents differ
  *   from what `readText` returned at that time (a change within the same
@@ -145,9 +148,9 @@ export class TextFiles {
       if (read === 'too-large') return tooLarge(path, (await stat(real)).size);
       const decoded = decodeText(read.bytes);
       if (!decoded) {
-        // The contract has no code for this. The renderer opens the editor only
-        // for text types, so this is a damaged file or another encoding.
-        return fail('internal', `${path} is not text in UTF-8, UTF-16, or EUC-KR.`, path);
+        // A text extension with other contents: a binary or damaged file, or
+        // another encoding. The renderer opens quick look for it instead.
+        return fail('not-text', `${path} is not text in UTF-8, UTF-16, or EUC-KR.`, path);
       }
       this.remember(real, { modifiedMs: Number(read.stats.mtimeMs), sha256: sha256(read.bytes) });
       return ok({ path, text: decoded.text, modifiedAt: iso(read.stats) });

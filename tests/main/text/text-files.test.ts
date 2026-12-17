@@ -69,15 +69,76 @@ describe('readText', () => {
     });
   });
 
-  it('returns the errors of the contract for missing, folder, relative, and non-text paths', async () => {
+  it('returns the errors of the contract for missing, folder, and relative paths', async () => {
     const texts = service();
     expect(errorOf(await texts.readText(tree.path('gone.md'))).code).toBe('not-found');
     expect(errorOf(await texts.readText(tree.folder('docs'))).code).toBe('invalid-input');
     expect(errorOf(await texts.readText('memo.md')).code).toBe('invalid-input');
-    const binary = tree.path('image.txt');
-    writeFileSync(binary, Uint8Array.from([0x41, 0xc3, 0x28, 0xff]));
-    expect(errorOf(await texts.readText(binary)).code).toBe('internal');
   });
+
+  it('returns not-text for a text extension whose contents are not UTF-8, UTF-16, or EUC-KR', async () => {
+    const texts = service();
+    const cases: [string, number[]][] = [
+      // Invalid in UTF-8 and in EUC-KR.
+      ['binary.txt', [0x41, 0xc3, 0x28, 0xff]],
+      // 日本語 in Shift_JIS: the bytes are neither UTF-8 nor EUC-KR.
+      ['shift-jis.txt', [0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea]],
+      // A UTF-8 byte order mark followed by bytes that are not UTF-8.
+      ['bom.html', [0xef, 0xbb, 0xbf, 0xc3, 0x28]],
+      // A UTF-16 byte order mark with an odd number of bytes after it.
+      ['utf16.css', [0xff, 0xfe, 0x41]],
+    ];
+    for (const [name, bytes] of cases) {
+      const path = tree.path(name);
+      writeFileSync(path, Uint8Array.from(bytes));
+      expect(errorOf(await texts.readText(path)), name).toMatchObject({ code: 'not-text', path });
+    }
+  });
+
+  // Creating a symbolic link needs an administrator or developer mode on Windows.
+  it.runIf(process.platform !== 'win32')(
+    'returns not-text with the link path for a symbolic link to a binary file',
+    async () => {
+      const binary = tree.path('binary.txt');
+      writeFileSync(binary, Uint8Array.from([0x41, 0xc3, 0x28, 0xff]));
+      const link = tree.path('link.txt');
+      symlinkSync(binary, link);
+      expect(errorOf(await service().readText(link))).toMatchObject({
+        code: 'not-text',
+        path: link,
+      });
+    },
+  );
+
+  it('returns too-large rather than not-text for a binary file over the limit, without reading it', async () => {
+    const path = tree.path('huge.txt');
+    writeFileSync(path, Buffer.alloc(MAX_EDITOR_FILE_BYTES + 1, 0xff));
+    expect(errorOf(await service().readText(path)).code).toBe('too-large');
+  });
+
+  // Electron's main process reads EUC-KR by the WHATWG table, which refuses 0x80
+  // and the user-defined rows (0xC9, 0xFE). Node's ICU accepts them, so this
+  // runs only in Electron's runtime (the CI step "Unit tests inside Electron's
+  // Node runtime"), which is the one the app uses.
+  it.runIf('electron' in process.versions)(
+    "returns not-text in Electron's runtime for EUC-KR bytes outside the WHATWG table",
+    async () => {
+      const texts = service();
+      const cases: [string, number[]][] = [
+        ['euro.txt', [0xc7, 0xd1, 0x80]],
+        ['user-row-c9.txt', [0xc7, 0xd1, 0xc9, 0xa1]],
+        ['user-row-fe.txt', [0xc7, 0xd1, 0xfe, 0xa1]],
+      ];
+      for (const [name, bytes] of cases) {
+        const path = tree.path(name);
+        writeFileSync(path, Uint8Array.from(bytes));
+        expect(errorOf(await texts.readText(path)).code, name).toBe('not-text');
+      }
+      const korean = tree.path('korean.txt');
+      writeFileSync(korean, Uint8Array.from([0xc7, 0xd1, 0xb1, 0xdb]));
+      expect(value(await texts.readText(korean)).text).toBe('한글');
+    },
+  );
 
   it.runIf(canTestPermissions)(
     'returns access-denied for a file the OS will not read',
@@ -136,6 +197,18 @@ describe('writeText', () => {
     expect(new Date(Math.trunc(statSync(path).mtimeMs)).toISOString()).toBe(read.modifiedAt);
     expect(errorOf(await texts.writeText({ ...read, text: 'mine' })).code).toBe('modified-on-disk');
     expect(readFileSync(path, 'utf8')).toBe('# 메모\n체크인 17:00\n');
+  });
+
+  it('refuses with modified-on-disk, not not-text, when the file stopped being text after it was read', async () => {
+    // Same size and time as what the editor read, so only the contents tell the change.
+    const { path, texts, read, mtime } = await openFile('memo.txt', 'abcd');
+    writeFileSync(path, Uint8Array.from([0x41, 0xc3, 0x28, 0xff]));
+    utimesSync(path, mtime / 1000, mtime / 1000);
+    expect(errorOf(await texts.writeText({ ...read, text: 'mine' }))).toMatchObject({
+      code: 'modified-on-disk',
+      path,
+    });
+    expect(readFileSync(path)).toEqual(Buffer.from([0x41, 0xc3, 0x28, 0xff]));
   });
 
   it('refuses with modified-on-disk when the file changes while it is being saved', async () => {
