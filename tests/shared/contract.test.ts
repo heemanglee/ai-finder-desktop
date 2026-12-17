@@ -25,7 +25,7 @@ import type {
 // docs/superpowers/specs/2026-12-07-preload-api.md of the project repository.
 
 describe('preload API contract', () => {
-  it('has the 11 confirmed error codes', () => {
+  it('has the 12 confirmed error codes', () => {
     expectTypeOf<ApiErrorCode>().toEqualTypeOf<
       | 'access-denied'
       | 'not-found'
@@ -34,6 +34,7 @@ describe('preload API contract', () => {
       | 'invalid-name'
       | 'temporarily-unavailable'
       | 'too-large'
+      | 'not-text'
       | 'model-not-installed'
       | 'cancelled'
       | 'invalid-input'

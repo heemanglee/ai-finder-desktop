@@ -69,6 +69,15 @@ export interface TextFile {
   modifiedAt: string;
 }
 
+/**
+ * What `files.preview` shows of a file: the start of a text file, a PNG
+ * thumbnail (`data:image/png;base64,...`, longest edge at most 512 px) of an
+ * image or a PDF's first page, or `none` when there is nothing to show besides
+ * the file's details.
+ */
+export type FilePreview =
+  { kind: 'text'; text: string } | { kind: 'image'; dataUrl: string } | { kind: 'none' };
+
 /** Copy and move both take source paths and a destination folder. */
 export interface TransferRequest {
   sources: string[];

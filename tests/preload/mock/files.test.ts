@@ -114,6 +114,39 @@ describe('mock preload files', () => {
     expect(value(await api.files.readText(`${PROJECT}/CLAUDE.md`)).text).toBe('바뀐 내용');
   });
 
+  it('previews the start of a text file and nothing for other files, as main does', async () => {
+    const api = createMockApi();
+
+    expect(value(await api.files.preview(`${PROJECT}/CLAUDE.md`))).toEqual({
+      kind: 'text',
+      text: '@AGENTS.md',
+    });
+    // The sample has no image data, so images and PDFs show no thumbnail.
+    for (const path of ['/홈/여행/사진/성산일출봉.png', '/홈/여행/제주 숙소 예약 확인서.pdf']) {
+      expect(value(await api.files.preview(path)), path).toEqual({ kind: 'none' });
+    }
+    expect(await api.files.preview('/홈/여행')).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-input' },
+    });
+    expect(await api.files.preview('/홈/없음.txt')).toMatchObject({
+      ok: false,
+      error: { code: 'not-found' },
+    });
+  });
+
+  it('previews at most 4,096 bytes of text, without a character cut off at the end', async () => {
+    const api = createMockApi();
+    const read = value(await api.files.readText(`${PROJECT}/CLAUDE.md`));
+    // `ab` then three-byte characters: 4,096 = 2 + 3 × 1,364 + 2, so the last one is cut.
+    value(await api.files.writeText({ ...read, text: `ab${'가'.repeat(2000)}` }));
+
+    expect(value(await api.files.preview(`${PROJECT}/CLAUDE.md`))).toEqual({
+      kind: 'text',
+      text: `ab${'가'.repeat(1364)}`,
+    });
+  });
+
   it('renames in place, keeps the FileId, and reports indexed documents as moved', async () => {
     const api = createMockApi();
     const events: IndexEvent[] = [];

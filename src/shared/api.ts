@@ -9,6 +9,7 @@ import type {
 } from './assistant';
 import type {
   FileEntry,
+  FilePreview,
   FolderChange,
   FolderListing,
   SidebarPlace,
@@ -64,9 +65,20 @@ export interface AiFinderApi {
      * when the window closes.
      */
     onFolderChanged(listener: (change: FolderChange) => void): Unsubscribe;
+    /**
+     * Fails with `too-large` over 800,000 bytes and with `not-text` when the
+     * file is not text in UTF-8, UTF-16, or EUC-KR. The renderer opens quick
+     * look instead of the editor for both, without a message.
+     */
     readText(path: string): Promise<Result<TextFile>>;
     /** Fails with `modified-on-disk` when the file changed on disk after `modifiedAt`. */
     writeText(file: TextFile): Promise<Result<FileEntry>>;
+    /**
+     * The start of a text file (the first 4,096 bytes), or a thumbnail of an
+     * image or a PDF's first page. Other files, and files that cannot be shown,
+     * give `{ kind: 'none' }` rather than an error. A folder is `invalid-input`.
+     */
+    preview(path: string): Promise<Result<FilePreview>>;
     copy(request: TransferRequest): Promise<Result<FileEntry[]>>;
     move(request: TransferRequest): Promise<Result<FileEntry[]>>;
     rename(path: string, newName: string): Promise<Result<FileEntry>>;

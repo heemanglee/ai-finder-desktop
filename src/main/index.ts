@@ -11,6 +11,7 @@ import { registerSearchScopeIpc } from './search-scope-ipc';
 import { createWindowOptions } from './window-options';
 import { keepAppInBackground, windowHiddenForTests } from './test-window';
 import { registerFileOpsIpc } from './file-ops-ipc';
+import { registerPreviewIpc } from './text/preview-ipc';
 import { registerTextIpc } from './text/text-ipc';
 
 // End-to-end tests point the app at a temporary data folder.
@@ -86,3 +87,4 @@ app.on('before-quit', () => {
 
 registerFileOpsIpc();
 registerTextIpc();
+registerPreviewIpc();
