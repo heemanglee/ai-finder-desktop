@@ -20,6 +20,12 @@ export type ApiErrorCode =
   | 'temporarily-unavailable'
   /** The file is larger than the editor or text extraction accepts. */
   | 'too-large'
+  /**
+   * `files.readText` cannot read the file as text in UTF-8, UTF-16, or EUC-KR
+   * (a binary file, or another encoding such as Shift_JIS). The renderer opens
+   * quick look instead of the editor and shows no message.
+   */
+  | 'not-text'
   /** A search feature was used before its model finished downloading. */
   | 'model-not-installed'
   /** The request was replaced or cancelled before it finished. */
