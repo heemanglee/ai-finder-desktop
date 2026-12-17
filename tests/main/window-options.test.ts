@@ -76,4 +76,14 @@ describe('createWindowOptions', () => {
       nodeIntegration: false,
     });
   });
+
+  it('keeps timers and rendering at full speed in a window hidden for tests', () => {
+    const shown = createWindowOptions('darwin', '/app/preload/index.cjs', largeScreen);
+    const hidden = createWindowOptions('darwin', '/app/preload/index.cjs', largeScreen, true);
+
+    expect(shown.show).toBe(false);
+    expect(shown.webPreferences?.backgroundThrottling).toBeUndefined();
+    expect(hidden.show).toBe(false);
+    expect(hidden.webPreferences?.backgroundThrottling).toBe(false);
+  });
 });
