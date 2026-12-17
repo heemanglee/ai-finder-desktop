@@ -743,6 +743,115 @@ article {
   stroke-width: 2;
 }
 
+/* ---------- 우클릭 메뉴와 대화상자 ---------- */
+#menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 190px;
+  padding: 5px;
+  background: var(--color-menu-bg);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-menu);
+  backdrop-filter: blur(20px);
+}
+#menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 24px;
+  padding: 0 10px 0 6px;
+  border-radius: var(--radius-small);
+  text-align: left;
+}
+#menu button:hover:not(:disabled),
+#menu button:focus-visible {
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  outline: none;
+}
+.menu-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--color-index-mark);
+}
+.menu-icon .icon {
+  width: 13px;
+  height: 13px;
+}
+#menu button:hover:not(:disabled) .menu-icon,
+#menu button:focus-visible .menu-icon {
+  color: inherit;
+}
+/* Not in the prototype, whose menus have no shortcuts: the key at the right end, as macOS menus show it. */
+.menu-shortcut {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--color-text-tertiary);
+}
+#menu button:hover:not(:disabled) .menu-shortcut,
+#menu button:focus-visible .menu-shortcut {
+  color: inherit;
+}
+#menu hr {
+  height: 1px;
+  margin: 5px 10px;
+  border: 0;
+  background: var(--color-separator-strong);
+}
+dialog {
+  width: 340px;
+  padding: 20px;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--color-window-bg);
+  box-shadow: var(--shadow-dialog);
+  color: var(--color-text);
+}
+dialog::backdrop {
+  background: var(--color-dialog-backdrop);
+}
+dialog h2 {
+  margin-bottom: 12px;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-bold);
+}
+dialog p {
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+}
+dialog input,
+dialog select {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--color-window-bg);
+  border: 1px solid var(--color-separator-strong);
+  border-radius: var(--radius-control);
+}
+.end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+.end button {
+  min-width: 72px;
+  height: 26px;
+  padding: 0 12px;
+  background: var(--color-capsule-bg);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-capsule);
+}
+.end button.primary {
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  box-shadow: none;
+}
+
 /* ---------- 검색 패널 ---------- */
 aside {
   position: relative;

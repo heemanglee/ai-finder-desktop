@@ -1,0 +1,241 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Right-click menus and their dialogs (AIF-20), with the mock preload, which starts in
+// ai-finder (in the search scope) and reports macOS.
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-06T10:00:00+09:00') });
+  await page.goto('./');
+  await expect(page.locator('#title')).toHaveText('ai-finder');
+});
+
+const row = (page: Page, name: string) =>
+  page.getByRole('row').filter({ has: page.getByText(name, { exact: true }) });
+const menu = (page: Page) => page.getByRole('menu');
+const menuItem = (page: Page, name: string) => page.getByRole('menuitem', { name, exact: true });
+const menuLabels = (page: Page) => menu(page).getByRole('menuitem');
+const nameField = (page: Page) => page.getByRole('dialog').getByRole('textbox', { name: '이름' });
+
+async function rightClick(page: Page, name: string) {
+  await row(page, name).click({ button: 'right', position: { x: 90, y: 12 } });
+  await expect(menu(page)).toBeVisible();
+}
+
+test.describe('item menu', () => {
+  test('selects the row and shows the groups of a file', async ({ page }) => {
+    await rightClick(page, 'AGENTS.md');
+    await expect(row(page, 'AGENTS.md')).toHaveClass(/chosen/);
+    await expect(menuLabels(page)).toHaveText([
+      '열기',
+      '훑어보기',
+      '기본 앱으로 열기',
+      '검색 대상에 포함',
+      '검색 대상에서 제거',
+      '이름 변경',
+      '복사',
+      '이동',
+      '휴지통으로 이동',
+    ]);
+    await expect(menu(page).locator('hr')).toHaveCount(3);
+    // Every item has the icon slot. Only the search scope item has an icon in it.
+    await expect(menu(page).locator('.menu-icon')).toHaveCount(9);
+    await expect(menu(page).locator('.menu-icon svg')).toHaveCount(1);
+    await expect(menuItem(page, '검색 대상에 포함').locator('svg')).toHaveCount(1);
+  });
+
+  test('leaves 기본 앱으로 열기 out for a folder', async ({ page }) => {
+    await rightClick(page, 'docs');
+    await expect(menuItem(page, '기본 앱으로 열기')).toHaveCount(0);
+    await expect(menuItem(page, '열기')).toBeVisible();
+  });
+
+  test('closes on a click outside, on Esc, and on another right-click', async ({ page }) => {
+    await rightClick(page, 'AGENTS.md');
+    await page.locator('#title').click();
+    await expect(menu(page)).toBeHidden();
+
+    await rightClick(page, 'AGENTS.md');
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toBeHidden();
+
+    await rightClick(page, 'AGENTS.md');
+    await rightClick(page, 'docs');
+    await expect(menu(page)).toHaveCount(1);
+    await expect(menuItem(page, '기본 앱으로 열기')).toHaveCount(0);
+    await expect(row(page, 'docs')).toHaveClass(/chosen/);
+  });
+
+  test('stays inside the window near the bottom right', async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await page.locator('#browser').click({ button: 'right', position: { x: 700, y: 480 } });
+    const box = await menu(page).boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    expect(box.x + box.width).toBeLessThanOrEqual(1000);
+    expect(box.y + box.height).toBeLessThanOrEqual(600);
+  });
+
+  test('opens a folder with 열기', async ({ page }) => {
+    await rightClick(page, 'docs');
+    await menuItem(page, '열기').click();
+    await expect(page.locator('#title')).toHaveText('docs');
+  });
+
+  test('moves an item to the trash, and the trash menu has no trash or search scope items', async ({
+    page,
+  }) => {
+    await rightClick(page, 'README.md');
+    await menuItem(page, '휴지통으로 이동').click();
+    await expect(row(page, 'README.md')).toHaveCount(0);
+
+    await page.getByRole('button', { name: '휴지통' }).click();
+    await rightClick(page, 'README.md');
+    await expect(menuLabels(page)).toHaveText([
+      '열기',
+      '훑어보기',
+      '기본 앱으로 열기',
+      '이름 변경',
+      '복사',
+      '이동',
+    ]);
+  });
+});
+
+test.describe('empty area menu', () => {
+  test('shows 새 폴더 and 검색 대상 새로 고침 in a folder in the search scope', async ({
+    page,
+  }) => {
+    await page.locator('#browser').click({ button: 'right', position: { x: 300, y: 420 } });
+    await expect(menuLabels(page)).toHaveText(['새 폴더', '검색 대상 새로 고침']);
+    await expect(menuItem(page, '검색 대상 새로 고침').locator('svg')).toHaveCount(1);
+  });
+
+  test('clears the selection', async ({ page }) => {
+    await row(page, 'AGENTS.md').click();
+    await page.locator('#browser').click({ button: 'right', position: { x: 300, y: 420 } });
+    await expect(page.locator('#view .chosen')).toHaveCount(0);
+  });
+
+  test('offers 이 폴더를 검색 대상에 포함 in a folder outside the search scope', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: '홈' }).first().click();
+    await expect(page.locator('#title')).toHaveText('홈');
+    await page.locator('#browser').click({ button: 'right', position: { x: 300, y: 420 } });
+    await expect(menuLabels(page)).toHaveText([
+      '새 폴더',
+      '이 폴더를 검색 대상에 포함',
+      '검색 대상 새로 고침',
+    ]);
+  });
+});
+
+test.describe('name dialog', () => {
+  test('renames with the name selected, and selects the renamed item', async ({ page }) => {
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '이름 변경').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: '이름 변경' })).toBeVisible();
+    await expect(nameField(page)).toBeFocused();
+    await expect(nameField(page)).toHaveValue('AGENTS.md');
+    const selection = await nameField(page).evaluate((input: HTMLInputElement) => [
+      input.selectionStart,
+      input.selectionEnd,
+    ]);
+    expect(selection).toEqual([0, 'AGENTS.md'.length]);
+
+    await nameField(page).fill('GUIDE.md');
+    // Enter confirms, as the 확인 button does.
+    await nameField(page).press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(row(page, 'GUIDE.md')).toHaveClass(/chosen/);
+    await expect(row(page, 'AGENTS.md')).toHaveCount(0);
+  });
+
+  test('keeps the dialog open with a message for a name already taken', async ({ page }) => {
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '이름 변경').click();
+    await nameField(page).fill('README.md');
+    await page.getByRole('button', { name: '확인' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(nameField(page)).toHaveJSProperty(
+      'validationMessage',
+      '중복되지 않는 유효한 이름을 입력하세요.',
+    );
+    // Typing clears the message.
+    await nameField(page).fill('README2.md');
+    await expect(nameField(page)).toHaveJSProperty('validationMessage', '');
+  });
+
+  test('keeps the dialog open for a name the OS does not allow', async ({ page }) => {
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '이름 변경').click();
+    await nameField(page).fill('a/b');
+    await page.getByRole('button', { name: '확인' }).click();
+    await expect(nameField(page)).toHaveJSProperty(
+      'validationMessage',
+      '중복되지 않는 유효한 이름을 입력하세요.',
+    );
+  });
+
+  test('closes without change on 취소 and on Esc', async ({ page }) => {
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '이름 변경').click();
+    await nameField(page).fill('X.md');
+    await page.getByRole('button', { name: '취소' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '이름 변경').click();
+    await nameField(page).fill('Y.md');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(row(page, 'AGENTS.md')).toHaveCount(1);
+  });
+
+  test('creates a folder from the empty area menu and selects it', async ({ page }) => {
+    await page.locator('#browser').click({ button: 'right', position: { x: 300, y: 420 } });
+    await menuItem(page, '새 폴더').click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: '새 폴더' })).toBeVisible();
+    await expect(nameField(page)).toHaveValue('이름 없는 폴더');
+    await nameField(page).fill('notes');
+    await page.getByRole('button', { name: '확인' }).click();
+    await expect(row(page, 'notes')).toHaveClass(/chosen/);
+  });
+
+  test('renames an item inside an expanded folder', async ({ page }) => {
+    await page.getByRole('button', { name: 'docs 펼치기' }).click();
+    await rightClick(page, 'superpowers');
+    await menuItem(page, '이름 변경').click();
+    await nameField(page).fill('plans');
+    await nameField(page).press('Enter');
+    await expect(row(page, 'plans')).toHaveAttribute('aria-level', '2');
+    await expect(row(page, 'plans')).toHaveClass(/chosen/);
+  });
+});
+
+test.describe('search scope items', () => {
+  test('asks before 검색 대상에서 제거 and keeps the item', async ({ page }) => {
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '검색 대상에서 제거').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: '검색 대상에서 제거' })).toBeVisible();
+    await expect(dialog).toContainText(
+      '‘AGENTS.md’의 본문을 더 이상 답변 근거로 쓰지 않아요. 파일 자체는 지우지 않아요.',
+    );
+    await dialog.getByRole('button', { name: '확인' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row(page, 'AGENTS.md')).toHaveCount(1);
+
+    await rightClick(page, 'AGENTS.md');
+    await expect(menuItem(page, '검색 대상에서 제거')).toHaveCount(0);
+  });
+});
+
+test('no menu or dialog text says 인덱싱', async ({ page }) => {
+  await rightClick(page, 'AGENTS.md');
+  await expect(menu(page)).not.toContainText('인덱싱');
+  await page.keyboard.press('Escape');
+  await page.locator('#browser').click({ button: 'right', position: { x: 300, y: 420 } });
+  await expect(menu(page)).not.toContainText('인덱싱');
+});

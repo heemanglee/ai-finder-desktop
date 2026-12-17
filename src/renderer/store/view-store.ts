@@ -52,8 +52,11 @@ interface ViewState {
    */
   moveSelection: (step: number, order: string[], extend?: boolean) => string | null;
   clearSelection: () => void;
-  /** Expands a list row by reading the folder, or collapses it. */
-  setExpanded: (folder: FileEntry, open: boolean) => Promise<void>;
+  /**
+   * Expands a list row by reading the folder, or collapses it. Expanding a row
+   * that is already expanded reads it again.
+   */
+  setExpanded: (folder: Pick<FileEntry, 'path'>, open: boolean) => Promise<void>;
   /** Reads the folders above the open one for the column view. */
   loadColumns: (paths: string[]) => Promise<void>;
   /** Reads the start of a text file for the preview, or clears it. */
