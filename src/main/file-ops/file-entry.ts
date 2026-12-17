@@ -7,7 +7,7 @@ import type { FileEntry, FileId } from '../../shared/files';
  * file index on Windows. It is the same key the indexing worker uses, so a file
  * renamed or moved here keeps its place in the index.
  */
-function fileIdOf(stat: { dev: bigint; ino: bigint }): FileId {
+export function fileIdOf(stat: { dev: bigint; ino: bigint }): FileId {
   return `${stat.dev.toString()}:${stat.ino.toString()}` as FileId;
 }
 
