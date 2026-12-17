@@ -232,6 +232,67 @@ describe('assistant store', () => {
     });
   });
 
+  it('keeps the folder fixed at send time when the browser moves while ask is pending', async () => {
+    vi.useFakeTimers();
+    const api = createMockApi();
+    const realAsk = api.assistant.ask.bind(api.assistant);
+    let release: () => void = () => undefined;
+    const ask = vi.spyOn(api.assistant, 'ask').mockImplementation(async (request) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return realAsk(request);
+    });
+    stop = await start(api);
+
+    const asking = useAssistantStore.getState().ask('AGENTS.md의 작업 지침은 뭐야?');
+    // The browser moves to another folder before main answers.
+    await useBrowserStore.getState().openFolder('/홈/ai-finder/docs');
+    expect(useAssistantStore.getState().conversation).toEqual({
+      id: null,
+      rootPath: '/홈/ai-finder',
+    });
+    release();
+    await asking;
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(ask.mock.lastCall?.[0]).toMatchObject({ rootPath: '/홈/ai-finder' });
+    expect(turns().map((turn) => turn.stage)).toEqual(['done']);
+    expect(useAssistantStore.getState().conversation).toEqual({
+      id: 'conversation-1',
+      rootPath: '/홈/ai-finder',
+    });
+  });
+
+  it('follows the folder open after a pending first ask fails', async () => {
+    const api = createMockApi({ models: 'missing' });
+    let release: () => void = () => undefined;
+    const realAsk = api.assistant.ask.bind(api.assistant);
+    const ask = vi.spyOn(api.assistant, 'ask').mockImplementation(async (request) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return realAsk(request);
+    });
+    stop = await start(api);
+
+    const asking = useAssistantStore.getState().ask('질문');
+    await useBrowserStore.getState().openFolder('/홈/ai-finder/docs');
+    release();
+    await asking;
+
+    expect(ask.mock.lastCall?.[0]).toMatchObject({ rootPath: '/홈/ai-finder' });
+    expect(turns().map((turn) => turn.stage)).toEqual(['failed']);
+    // No conversation was started, so the next question follows the folder now open.
+    expect(useAssistantStore.getState().conversation).toEqual({ id: null, rootPath: null });
+
+    const next = useAssistantStore.getState().ask('다시 물어볼게');
+    release();
+    await next;
+    expect(ask.mock.lastCall?.[0]).toMatchObject({ rootPath: '/홈/ai-finder/docs' });
+    expect(ask.mock.lastCall?.[0]).not.toHaveProperty('conversationId');
+  });
+
   it('keeps the conversation when the conversation being continued is gone', async () => {
     stop = await start(createMockApi());
     useAssistantStore.setState({ conversation: { id: 'gone', rootPath: '/홈/ai-finder' } });
