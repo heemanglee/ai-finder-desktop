@@ -194,9 +194,6 @@ export class IndexStore {
         added_include INTEGER NOT NULL
       );
 
-      -- What the user put in or took out of the search scope. The entry with the
-      -- longest matching path (the nearest one, the item itself included)
-      -- decides whether a file is in scope.
       -- FileIds that changed while the file stayed the same: a save that
       -- renamed a temporary file over the original, in the app or outside it
       -- (AIF-57). Each old id points at the newest id, so one lookup is enough.
@@ -207,6 +204,9 @@ export class IndexStore {
         new_key TEXT NOT NULL
       );
 
+      -- What the user put in or took out of the search scope. The entry with the
+      -- longest matching path (the nearest one, the item itself included)
+      -- decides whether a file is in scope.
       CREATE TABLE IF NOT EXISTS scope_entries (
         path TEXT PRIMARY KEY,
         kind TEXT NOT NULL CHECK (kind IN ('include', 'exclude'))
