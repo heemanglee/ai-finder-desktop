@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Source } from '../../../src/shared/assistant';
+import type { FileId } from '../../../src/shared/files';
 import type { Result } from '../../../src/shared/result';
 import type { IndexEvent, IndexJob } from '../../../src/shared/search-scope';
 import type { AnswerModel } from '../../../src/workers/indexing/answer-model';
@@ -317,6 +319,76 @@ describe('the indexing worker host', () => {
       value: { id: jobId, status: 'running' },
     });
     await main.waitFor((m) => m.type === 'event' && m.event.type === 'published');
+  });
+
+  it('saves and reads conversations in the index database, following FileId changes (AIF-39)', async () => {
+    harness = new Harness();
+    start();
+    const source: Source = {
+      number: 1,
+      fileId: 'old-id' as FileId,
+      path: '/문서/메모.md',
+      name: '메모.md',
+      relativeFolder: [],
+      matchedIn: 'name',
+      matchedTerms: ['메모'],
+      attached: false,
+    };
+    harness.store.recordFileIdChange('old-id', 'new-id');
+
+    const saved = await main.call({
+      method: 'saveQuestion',
+      record: {
+        question: '메모 어디 있어?',
+        askedAt: '2026-12-17T09:00:00.000Z',
+        attachedNames: [],
+        title: '메모 어디 있어',
+        rootPath: '/문서',
+      },
+    });
+    if (!saved.ok) throw new Error('saveQuestion failed');
+    const { conversationId, turnId } = saved.value as { conversationId: string; turnId: number };
+    await expect(
+      main.call({ method: 'saveAnswer', turnId, answer: '여기 있어요 [1].', sources: [source] }),
+    ).resolves.toEqual({ ok: true, value: null });
+
+    await expect(main.call({ method: 'conversationRoot', conversationId })).resolves.toEqual({
+      ok: true,
+      value: '/문서',
+    });
+    await expect(main.call({ method: 'conversations' })).resolves.toMatchObject({
+      ok: true,
+      value: [{ id: conversationId, title: '메모 어디 있어' }],
+    });
+    await expect(main.call({ method: 'conversation', conversationId })).resolves.toMatchObject({
+      ok: true,
+      value: {
+        turns: [
+          {
+            status: 'answered',
+            sources: [{ saved: source, currentFileId: 'new-id', indexedPath: undefined }],
+          },
+        ],
+      },
+    });
+    await expect(
+      main.call({ method: 'conversation', conversationId: 'no-such-conversation' }),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'not-found' } });
+    await expect(
+      main.call({
+        method: 'saveQuestion',
+        record: {
+          question: 'x',
+          askedAt: '2026-12-17T09:00:00.000Z',
+          attachedNames: [],
+          conversationId: 'no-such-conversation',
+        },
+      }),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'not-found' } });
+    // A turn is answered once: saving it again changes nothing.
+    await expect(
+      main.call({ method: 'saveAnswer', turnId, answer: '다른 답', sources: [] }),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'not-found' } });
   });
 
   it('exits when main sends shutdown and stops offering to exit', async () => {

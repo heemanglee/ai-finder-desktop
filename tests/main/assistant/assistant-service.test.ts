@@ -5,13 +5,14 @@ import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } fr
 import type { AnswerGenerator } from '../../../src/main/assistant/answer-generator';
 import { NOTHING_FOUND_ANSWER } from '../../../src/main/assistant/answer-prompt';
 import { AssistantService } from '../../../src/main/assistant/assistant-service';
-import { ConversationFolders } from '../../../src/main/assistant/conversations';
+import { Conversations } from '../../../src/main/assistant/conversations';
 import type { AnswerEvent, AskRequest, Source } from '../../../src/shared/assistant';
 import type { Result } from '../../../src/shared/result';
 import type { AnswerPrompt } from '../../../src/workers/indexing/protocol';
 import { searchBodies } from '../../../src/workers/indexing/question-search';
 import { QuestionIndex } from '../../workers/indexing/question-helpers';
 import { allowListing, denyListing, permissionsApply } from '../files/helpers';
+import { storeWorker } from './conversation-helpers';
 
 const QUESTION = '제주 숙소 체크인은 몇 시야?';
 
@@ -61,6 +62,7 @@ beforeEach(() => {
       value: await searchBodies(index.store, index.embedder, request),
     }),
     answers,
+    conversations: new Conversations(storeWorker(() => index.store)),
   });
 });
 
@@ -226,6 +228,7 @@ describe('AssistantService.ask', () => {
       searchBodies: () => Promise.reject(new Error('Not reached.')),
       answers,
       collectCandidates: () => Promise.reject(new Error('EIO: the drive went away')),
+      conversations: new Conversations(storeWorker(() => index.store)),
     });
 
     const { started, events } = await ask();
@@ -356,12 +359,12 @@ describe('AssistantService.ask', () => {
   });
 
   describe('checks the folder and attached items before the question is saved', () => {
-    let conversations: ConversationFolders;
-    let started: MockInstance<ConversationFolders['start']>;
+    let conversations: Conversations;
+    let started: MockInstance<Conversations['saveQuestion']>;
 
     beforeEach(() => {
-      conversations = new ConversationFolders();
-      started = vi.spyOn(conversations, 'start');
+      conversations = new Conversations(storeWorker(() => index.store));
+      started = vi.spyOn(conversations, 'saveQuestion');
       service = new AssistantService({
         modelsInstalled: () => Promise.resolve(installed),
         searchBodies: () => Promise.reject(new Error('Not reached.')),
@@ -475,7 +478,9 @@ describe('AssistantService.ask', () => {
 
       expect(result).toMatchObject({ ok: false, error: { code: 'not-found', path: travel } });
       expectNothingStarted(events);
-      expect(conversations.rootPathOf(conversationId)).toEqual({ ok: true, value: travel });
+      expect(await conversations.rootPathOf(conversationId)).toEqual({ ok: true, value: travel });
+      const kept = await conversations.open(conversationId);
+      expect(kept.ok && kept.value.turns).toHaveLength(1);
     });
 
     it('checks the conversation, then the models, then the folder, then the attached items in order', async () => {
