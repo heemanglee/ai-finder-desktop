@@ -32,11 +32,12 @@ export async function modelsInstalledIn(userDataDir: string): Promise<boolean> {
 }
 
 /**
- * Handles `assistant.ask`. The request is validated with `ipcInput.ask`, and
- * its answer events go only to the window that asked.
+ * Handles `assistant.ask`, `conversations`, and `conversation`. The request is
+ * validated with `ipcInput.ask`, and its answer events go only to the window
+ * that asked. A conversation id is validated with `ipcInput.conversationId`.
  *
- * `suggestedQuestions`, `folderSummary`, `conversations`, and `conversation`
- * are other tickets' work and are not handled here yet.
+ * `suggestedQuestions` and `folderSummary` are other tickets' work and are
+ * not handled here yet.
  */
 export function registerAssistantIpc(
   ipcMain: AssistantIpcMainLike,
@@ -54,5 +55,12 @@ export function registerAssistantIpc(
         if (!sender.isDestroyed()) sender.send(IPC.assistant.event, answerEvent);
       },
     );
+  });
+  ipcMain.handle(IPC.assistant.conversations, () => service.conversationList());
+  ipcMain.handle(IPC.assistant.conversation, (_event, id) => {
+    const parsed = ipcInput.conversationId.safeParse(id);
+    if (!parsed.success)
+      return { ok: false, error: { code: 'invalid-input', message: parsed.error.message } };
+    return service.conversation(parsed.data);
   });
 }

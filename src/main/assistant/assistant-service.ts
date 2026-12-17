@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { AnswerEvent, AskRequest, AskStarted } from '../../shared/assistant';
+import type {
+  AnswerEvent,
+  AskRequest,
+  AskStarted,
+  Conversation,
+  ConversationSummary,
+  Source,
+} from '../../shared/assistant';
 import { questionTerms } from '../../shared/question-terms';
 import type { Result } from '../../shared/result';
 import type { BodySearchRequest, BodySearchResult } from '../../workers/indexing/protocol';
@@ -7,7 +14,7 @@ import type { AnswerGenerator } from './answer-generator';
 import { checkAskPaths } from './ask-paths';
 import { NOTHING_FOUND_ANSWER, answerPrompt } from './answer-prompt';
 import { type Candidate, collectCandidates } from './candidates';
-import { ConversationFolders } from './conversations';
+import type { Conversations } from './conversations';
 import { SentenceStream } from './sentences';
 import { buildSources, matchNames } from './sources';
 
@@ -18,7 +25,10 @@ export interface AssistantDeps {
   searchBodies(request: BodySearchRequest): Promise<Result<BodySearchResult>>;
   answers: AnswerGenerator;
   collectCandidates?: (rootPath: string, attachedPaths: readonly string[]) => Promise<Candidate[]>;
-  conversations?: ConversationFolders;
+  /** Where questions and answers are saved (AIF-39). */
+  conversations: Conversations;
+  /** The time a question is asked. Tests fix it. */
+  now?: () => Date;
 }
 
 function messageOf(error: unknown): string {
@@ -42,13 +52,20 @@ function messageOf(error: unknown): string {
  * The answer model starts loading when the question is accepted, alongside
  * steps 1 and 2, and only its answer waits for the load (MVP spec, "모델과
  * 실행 방식"). The sources are sent without waiting for it.
+ *
+ * The question is saved as an `incomplete` turn before `ask` resolves, and the
+ * turn becomes `answered`, with the whole answer and the sources, before `done`
+ * is sent (preload API, "대화 기록 > 저장 규칙"). After `failed`, or when the
+ * app quits while answering, it stays `incomplete` with no streamed text.
  */
 export class AssistantService {
-  private readonly conversations: ConversationFolders;
+  private readonly conversations: Conversations;
   private readonly collect: NonNullable<AssistantDeps['collectCandidates']>;
+  private readonly now: () => Date;
 
   constructor(private readonly deps: AssistantDeps) {
-    this.conversations = deps.conversations ?? new ConversationFolders();
+    this.conversations = deps.conversations;
+    this.now = deps.now ?? (() => new Date());
     this.collect =
       deps.collectCandidates ?? ((root, attached) => collectCandidates(root, attached));
   }
@@ -65,7 +82,7 @@ export class AssistantService {
   async ask(request: AskRequest, emit: (event: AnswerEvent) => void): Promise<Result<AskStarted>> {
     let rootPath = request.rootPath;
     if (request.conversationId !== undefined) {
-      const fixed = this.conversations.rootPathOf(request.conversationId);
+      const fixed = await this.conversations.rootPathOf(request.conversationId);
       if (!fixed.ok) return fixed;
       rootPath = fixed.value;
     }
@@ -77,7 +94,15 @@ export class AssistantService {
     const checked = await checkAskPaths(rootPath, request.attachedPaths);
     if (!checked.ok) return checked;
 
-    const conversationId = request.conversationId ?? this.conversations.start(rootPath);
+    const saved = await this.conversations.saveQuestion({
+      conversationId: request.conversationId,
+      rootPath,
+      question: request.question,
+      attachedPaths: request.attachedPaths,
+      askedAt: this.now(),
+    });
+    if (!saved.ok) return saved;
+    const { conversationId, turnId } = saved.value;
     const requestId = randomUUID();
     const ready = this.deps.answers.prepare().catch((error: unknown): Result<null> => ({
       ok: false,
@@ -85,15 +110,28 @@ export class AssistantService {
     }));
     // Start after the reply, so the renderer knows the request id before its first event.
     setTimeout(() => {
-      void this.answer(requestId, { ...request, rootPath }, ready, emit).catch((error: unknown) => {
-        emit({ type: 'failed', requestId, message: messageOf(error) });
-      });
+      void this.answer(requestId, turnId, { ...request, rootPath }, ready, emit).catch(
+        (error: unknown) => {
+          emit({ type: 'failed', requestId, message: messageOf(error) });
+        },
+      );
     }, 0);
     return { ok: true, value: { requestId, conversationId } };
   }
 
+  /** Saved conversations, last asked first. */
+  conversationList(): Promise<Result<ConversationSummary[]>> {
+    return this.conversations.list();
+  }
+
+  /** A saved conversation, with the state of each source file checked now. */
+  conversation(conversationId: string): Promise<Result<Conversation>> {
+    return this.conversations.open(conversationId);
+  }
+
   private async answer(
     requestId: string,
+    turnId: number,
     request: AskRequest,
     ready: Promise<Result<null>>,
     emit: (event: AnswerEvent) => void,
@@ -102,6 +140,21 @@ export class AssistantService {
     const question = request.question.trim();
     const failed = (message: string) => {
       emit({ type: 'failed', requestId, message });
+    };
+    // What the renderer was sent, saved as the answer only when it is whole.
+    let answer = '';
+    const delta = (text: string) => {
+      answer += text;
+      emit({ type: 'answer-delta', requestId, text });
+    };
+    /** Saves the whole answer with its sources, then sends `done`. A turn that cannot be saved ends `failed`. */
+    const finish = async (sources: Source[]) => {
+      const stored = await this.conversations.saveAnswer(turnId, answer, sources);
+      if (!stored.ok) {
+        failed(`The answer could not be saved: ${stored.error.code}: ${stored.error.message}`);
+        return;
+      }
+      emit({ type: 'done', requestId });
     };
 
     emit({ type: 'stage', requestId, stage: 'scope' });
@@ -136,10 +189,11 @@ export class AssistantService {
     });
 
     emit({ type: 'stage', requestId, stage: 'answer' });
-    emit({ type: 'sources', requestId, sources: found.map((item) => item.source) });
+    const sources = found.map((item) => item.source);
+    emit({ type: 'sources', requestId, sources });
     if (found.length === 0) {
-      emit({ type: 'answer-delta', requestId, text: NOTHING_FOUND_ANSWER });
-      emit({ type: 'done', requestId });
+      delta(NOTHING_FOUND_ANSWER);
+      await finish(sources);
       return;
     }
 
@@ -150,15 +204,14 @@ export class AssistantService {
     }
     const sentences = new SentenceStream();
     const written = await this.deps.answers.write(answerPrompt(question, found), (text) => {
-      for (const sentence of sentences.push(text))
-        emit({ type: 'answer-delta', requestId, text: sentence });
+      for (const sentence of sentences.push(text)) delta(sentence);
     });
     if (!written.ok) {
       failed(`${written.error.code}: ${written.error.message}`);
       return;
     }
     const rest = sentences.flush();
-    if (rest !== '') emit({ type: 'answer-delta', requestId, text: rest });
-    emit({ type: 'done', requestId });
+    if (rest !== '') delta(rest);
+    await finish(sources);
   }
 }
