@@ -2,13 +2,26 @@ import type { Result } from '../../shared/result';
 import type { IncludedItem, IndexEvent, IndexJob } from '../../shared/search-scope';
 
 /**
+ * A file whose FileId changed while it stayed the same file: the editor's save
+ * writes a temporary file and renames it over the original, so the path gets a
+ * new OS file number (AIF-57).
+ */
+export interface FileIdChange {
+  previousId: string;
+  fileId: string;
+}
+
+/**
  * A change the app itself made to files: a file operation (copy, new folder,
  * move, rename, trash) or a save in the editor. Main forwards it so the search
  * scope follows the files without waiting for a manual refresh (AIF-34).
- * `created` is a new item, `changed` an item whose content was saved in place.
+ * `created` is a new item, `changed` an item whose content was saved. A save
+ * carries the FileIds it replaced in `idChanges`; the worker records them at
+ * once, also for files outside the search scope.
  */
 export type FileChange =
-  | { type: 'created' | 'changed' | 'trashed'; paths: string[] }
+  | { type: 'created' | 'trashed'; paths: string[] }
+  | { type: 'changed'; paths: string[]; idChanges?: FileIdChange[] }
   | { type: 'moved'; moves: { fromPath: string; toPath: string }[] };
 
 /**

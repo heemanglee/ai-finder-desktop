@@ -216,6 +216,16 @@ export class IndexStore {
         added_include INTEGER NOT NULL
       );
 
+      -- FileIds that changed while the file stayed the same: a save that
+      -- renamed a temporary file over the original, in the app or outside it
+      -- (AIF-57). Each old id points at the newest id, so one lookup is enough.
+      -- Written when the change is seen, not when a job publishes, so a saved
+      -- file is found by its old id before the index catches up.
+      CREATE TABLE IF NOT EXISTS file_id_changes (
+        old_key TEXT PRIMARY KEY,
+        new_key TEXT NOT NULL
+      );
+
       -- What the user put in or took out of the search scope. The entry with the
       -- longest matching path (the nearest one, the item itself included)
       -- decides whether a file is in scope.
@@ -274,6 +284,33 @@ export class IndexStore {
         `SELECT ${SKIP_COLUMNS} FROM skipped_files WHERE path = ? OR substr(path, 1, length(?)) = ?`,
       )
       .all(target, prefix, prefix) as SkipRecord[];
+  }
+
+  /**
+   * Records that the file with id `oldKey` now has id `newKey`. Ids that
+   * pointed at `oldKey` are moved to `newKey` (a → b, then b → c leaves a → c
+   * and b → c). `newKey` is a file that exists now, so a record from it, left
+   * by an OS that reused the number, is dropped.
+   */
+  recordFileIdChange(oldKey: string, newKey: string): void {
+    if (oldKey === newKey) return;
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM file_id_changes WHERE old_key = ?').run(newKey);
+      this.db
+        .prepare('UPDATE file_id_changes SET new_key = ? WHERE new_key = ?')
+        .run(newKey, oldKey);
+      this.db
+        .prepare('INSERT OR REPLACE INTO file_id_changes (old_key, new_key) VALUES (?, ?)')
+        .run(oldKey, newKey);
+    })();
+  }
+
+  /** The id a file has now, following the id change records once. An id without a record is returned as is. */
+  currentFileId(fileKey: string): string {
+    const row = this.db
+      .prepare('SELECT new_key AS newKey FROM file_id_changes WHERE old_key = ?')
+      .get(fileKey) as { newKey: string } | undefined;
+    return row?.newKey ?? fileKey;
   }
 
   /** Saves one processed document for a job. Each call commits on its own. */

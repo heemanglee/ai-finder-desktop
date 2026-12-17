@@ -70,8 +70,15 @@ interface Move {
   toPath: string;
 }
 
+/**
+ * A document to process. `replaces` is the published id of the file that was
+ * at the same path before a save gave it a new OS file number; its entry takes
+ * the new id when the job publishes.
+ */
+type ToProcess = FoundDocument & { replaces?: string };
+
 interface Plan {
-  process: FoundDocument[];
+  process: ToProcess[];
   moves: Move[];
   skipped: IndexJob['skipped'];
   removed: number;
@@ -196,7 +203,10 @@ export class IndexingEngine {
    * - `trashed`: jobs for the items or inside them are cancelled, and included
    *   items among them leave the scope when the job publishes, without the
    *   deleted-root check a refresh makes.
-   * - `created`, `changed`: new or saved items are processed.
+   * - `created`, `changed`: new or saved items are processed. The FileId
+   *   changes of a save are recorded at once, inside the search scope or not,
+   *   and a published file whose id changed is checked at its indexed path too,
+   *   which is where a symbolic link that was saved points.
    */
   fileChanged(change: FileChange): IndexJob | null {
     if (change.type === 'moved') {
@@ -221,7 +231,14 @@ export class IndexingEngine {
       return this.enqueue(this.commonFolder(touched.map((p) => this.path.dirname(p))), [], touched);
     }
 
-    const inScope = paths.filter((p) => this.store.inScope(p));
+    const replaced: string[] = [];
+    if (change.type === 'changed')
+      for (const { previousId, fileId } of change.idChanges ?? []) {
+        this.store.recordFileIdChange(previousId, fileId);
+        const live = this.store.liveFile(previousId);
+        if (live) replaced.push(live.path);
+      }
+    const inScope = [...new Set([...paths, ...replaced])].filter((p) => this.store.inScope(p));
     if (inScope.length === 0) return null;
     return this.enqueue(this.commonFolder(inScope), []);
   }
@@ -446,6 +463,7 @@ export class IndexingEngine {
         .map((file) => [file.fileKey, file]),
     );
     const fresh: FoundDocument[] = [];
+    const missingAt = (path: string) => [...missing.values()].find((file) => file.path === path);
 
     for (const doc of walked.documents) {
       job.abort.signal.throwIfAborted();
@@ -504,9 +522,41 @@ export class IndexingEngine {
       fresh.push(doc);
     }
 
-    // A file moved to another drive gets a new file number. It is the same
-    // file when a vanished file has the same size and content hash.
     for (const doc of fresh) {
+      // A save that renames a temporary file over the original (the editor, or
+      // another app saving the same way) gives the path a new file number. A
+      // published file that vanished from the same path is the same file: its
+      // entry takes the new id instead of a removal and an addition (AIF-57).
+      const previous = missingAt(doc.path);
+      if (previous) {
+        missing.delete(previous.fileKey);
+        this.store.recordFileIdChange(previous.fileKey, doc.key);
+        plan.changed = true;
+        const hash = await this.hashFile(doc.path);
+        if (hash === previous.contentHash) {
+          this.store.stageUpdate(jobId, {
+            fileKey: previous.fileKey,
+            newFileKey: doc.key,
+            newPath: doc.path,
+            size: doc.size,
+            modifiedMs: doc.modifiedMs,
+          });
+          continue;
+        }
+        // The size and time stay old until the new text is staged, so a
+        // document that cannot be read now is processed again next time.
+        this.store.stageUpdate(jobId, {
+          fileKey: previous.fileKey,
+          newFileKey: doc.key,
+          newPath: doc.path,
+        });
+        if (typeof hash === 'string') plan.process.push({ ...doc, replaces: previous.fileKey });
+        else skip(doc.key, doc.path, hash.reason);
+        continue;
+      }
+
+      // A file moved to another drive gets a new file number. It is the same
+      // file when a vanished file has the same size and content hash.
       const sameSize = [...missing.values()].filter((file) => file.size === doc.size);
       if (sameSize.length > 0) {
         const hash = await this.hashFile(doc.path);
@@ -634,7 +684,7 @@ export class IndexingEngine {
     );
   }
 
-  private async processDocument(job: Job, doc: FoundDocument): Promise<void> {
+  private async processDocument(job: Job, doc: ToProcess): Promise<void> {
     const { view } = job;
     const fileId = doc.key as FileId;
     view.currentPath = doc.path;
@@ -657,7 +707,10 @@ export class IndexingEngine {
     const contentHash = sha256(bytes);
     const extraction = await extractText(doc.kind, bytes);
     if ('skip' in extraction) {
-      this.stageLastingSkip(view.id, doc, extraction.skip, this.store.liveFile(doc.key));
+      const live =
+        this.store.liveFile(doc.key) ??
+        (doc.replaces === undefined ? undefined : this.store.liveFile(doc.replaces));
+      this.stageLastingSkip(view.id, doc, extraction.skip, live);
       skipped(extraction.skip);
       return;
     }

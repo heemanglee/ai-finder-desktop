@@ -3,8 +3,10 @@ import { IPC } from '../../shared/ipc-channels';
 import { ipcInput } from '../../shared/ipc-schemas';
 import type { Result } from '../../shared/result';
 import { fail } from '../file-ops/errors';
+import type { FileChange, FileIdChange } from '../../workers/indexing/protocol';
 import type { IpcMainLike } from '../files/browse-ipc';
-import { TextFiles } from './text-files';
+import { requestScopeUpdate } from '../scope-updates';
+import { type TextSaved, TextFiles } from './text-files';
 
 /** Turns an unexpected exception into an `internal` Result, since an exception across IPC keeps only its message. */
 async function guarded<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
@@ -35,12 +37,30 @@ export function registerTextHandlers(ipc: IpcMainLike, texts: TextFiles): void {
 }
 
 /**
- * Registers the editor handlers on Electron's `ipcMain`. Returns the service,
- * whose `onSaved` the search scope will follow (M3) to reflect a save in the
- * index.
+ * The search scope update for a save: the saved path, with the FileIds the
+ * save replaced. A symbolic link keeps its id, and the file it points to gets
+ * a new one, so only ids that changed are sent.
+ */
+export function savedChange(saved: TextSaved): FileChange {
+  const idChanges: FileIdChange[] = [];
+  for (const change of [
+    { previousId: saved.previousId, fileId: saved.entry.id },
+    ...(saved.target ? [{ previousId: saved.target.previousId, fileId: saved.target.id }] : []),
+  ])
+    if (change.previousId !== change.fileId) idChanges.push(change);
+  return { type: 'changed', paths: [saved.entry.path], idChanges };
+}
+
+/**
+ * Registers the editor handlers on Electron's `ipcMain`. Every save is passed
+ * to the search scope (AIF-57): the worker records the FileId change at once,
+ * and queues a job only when the file is in the search scope.
  */
 export function registerTextIpc(): TextFiles {
   const texts = new TextFiles({ platform: process.platform });
+  texts.onSaved((saved) => {
+    requestScopeUpdate(savedChange(saved));
+  });
   registerTextHandlers(ipcMain, texts);
   return texts;
 }
