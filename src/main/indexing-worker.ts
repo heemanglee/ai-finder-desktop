@@ -27,6 +27,8 @@ export class IndexingWorker {
   private child: WorkerProcess | undefined;
   private stopping = new Set<WorkerProcess>();
   private nextId = 1;
+  /** Set when the app quits. No worker is started after that. */
+  private stopped = false;
   private readonly pending = new Map<number, (result: Result<unknown>) => void>();
   /** Where the answer text of an `answer` request goes while it is written. */
   private readonly answerText = new Map<number, (text: string) => void>();
@@ -43,6 +45,14 @@ export class IndexingWorker {
     call: Extract<WorkerCall, { method: M }>,
     onAnswerText?: (text: string) => void,
   ): Promise<Result<WorkerCallResults[M]>> {
+    // A request that comes in while the app quits, such as saving an answer
+    // that finished during the quit, must not start a new worker. The saved
+    // question stays incomplete (preload API, "저장 규칙" step 5).
+    if (this.stopped)
+      return Promise.resolve({
+        ok: false,
+        error: { code: 'internal', message: 'The app is quitting.' },
+      });
     const child = this.start();
     const id = this.nextId++;
     return new Promise((resolve) => {
@@ -61,7 +71,9 @@ export class IndexingWorker {
     this.exitListeners.push(listener);
   }
 
+  /** Stops the worker for good, when the app quits. Later requests fail without starting one. */
   stop(): void {
+    this.stopped = true;
     const child = this.child;
     if (!child) return;
     this.retire(child);

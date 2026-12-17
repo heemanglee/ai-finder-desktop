@@ -5,6 +5,7 @@ import type { IndexEvent } from '../../../src/shared/search-scope';
 import type { Embedder } from '../../../src/workers/indexing/embedder';
 import { IndexingEngine } from '../../../src/workers/indexing/engine';
 import { IndexStore } from '../../../src/workers/indexing/index-store';
+import type { FileChange } from '../../../src/workers/indexing/protocol';
 
 /** Words of each topic. A text's vector points at the topics whose words it has. */
 const TOPICS = [
@@ -91,6 +92,20 @@ export class QuestionIndex {
 
   exclude(path: string): void {
     this.engine.exclude(path);
+  }
+
+  /** Passes a change the app made to files, as main does, and waits for any job it queues. */
+  async fileChanged(change: FileChange): Promise<void> {
+    const job = this.engine.fileChanged(change);
+    if (!job || this.finished.has(job.id)) return;
+    await new Promise<void>((resolve) => this.settled.set(job.id, resolve));
+  }
+
+  /** Refreshes the search scope and waits for the job. */
+  async refresh(): Promise<void> {
+    const job = this.engine.refresh();
+    if (this.finished.has(job.id)) return;
+    await new Promise<void>((resolve) => this.settled.set(job.id, resolve));
   }
 
   close(): void {
