@@ -12,6 +12,7 @@ export const IPC = {
     folderChanged: 'files:folderChanged',
     readText: 'files:readText',
     writeText: 'files:writeText',
+    preview: 'files:preview',
     copy: 'files:copy',
     move: 'files:move',
     rename: 'files:rename',

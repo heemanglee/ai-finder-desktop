@@ -89,6 +89,7 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
       onFolderChanged: () => () => undefined,
       readText: (path) => resolve(files.readText(path)),
       writeText: (file) => resolve(files.writeText(file)),
+      preview: (path) => resolve(files.preview(path)),
       copy: (request) => resolve(files.copy(request)),
       move: (request) => resolve(files.move(request)),
       rename: (path, newName) => resolve(files.rename(path, newName)),
