@@ -8,12 +8,20 @@ import { useMenuStore } from '../store/menu-store';
 import { useUiStore } from '../store/ui-store';
 import { useViewStore } from '../store/view-store';
 import { focusItem } from '../views/focus-item';
+import {
+  dialogFailure,
+  noticeFailure,
+  OPERATION_TITLE,
+  type DialogOperation,
+  type NoticeOperation,
+} from './failure-text';
 import { areaMenu, isInTrash, itemMenu } from './menu-model';
 import {
   searchScopeAreaGroup,
   searchScopeItemGroup,
   type SearchScopeActions,
 } from './search-scope-menu';
+import { transferDestinations } from './transfer-destinations';
 
 // What the right-click menus and their dialogs do, through the preload API.
 // After a change the folders on screen are read again, so the list shows the
@@ -21,10 +29,6 @@ import {
 
 /** The name of a new folder before the user types one, as in the prototype. */
 const NEW_FOLDER_NAME = '이름 없는 폴더';
-/** Shown on the name field for `already-exists` and `invalid-name` (prototype `nameDialog`). */
-const NAME_ERROR = '중복되지 않는 유효한 이름을 입력하세요.';
-/** Shown on the folder field when a move finds the same name there (preload API "복사할 때 이름이 겹치면"). */
-const MOVE_NAME_TAKEN = '같은 이름의 항목이 있습니다.';
 
 /** Runs a preload call. A call main has no handler for rejects, which counts as `internal`. */
 async function settle<T>(call: () => Promise<Result<T>>): Promise<Result<T>> {
@@ -68,16 +72,37 @@ async function showCurrentFolder(): Promise<void> {
   if (current !== undefined) await showChanges([current]);
 }
 
-/** Turns a name operation's failure into the field message, or null to close the dialog. */
-async function nameFailure(error: ApiError, refresh: (string | null)[]): Promise<string | null> {
-  if (error.code === 'already-exists' || error.code === 'invalid-name') return NAME_ERROR;
-  // The item or folder is gone: close and show the list as it is now.
-  if (error.code === 'not-found') {
-    await showChanges(refresh);
-    return null;
+/** Shows a failure notice with 닫기, titled with the menu item's name. */
+function showNotice(title: string, text: string, closed?: () => void): void {
+  useMenuStore.getState().showDialog({ kind: 'notice', title, text, closed });
+}
+
+/**
+ * Turns a dialog operation's failure into what the dialog does: a message under
+ * the field (the dialog stays open), or null to close it after reading
+ * `refresh` again or showing a notice.
+ */
+async function dialogFailed(
+  operation: DialogOperation,
+  error: ApiError,
+  refresh: (string | null)[],
+): Promise<string | null> {
+  const failure = dialogFailure(operation, error.code);
+  if (failure.kind === 'field') return failure.text;
+  if (failure.kind === 'refresh') await showChanges(refresh);
+  else showNotice(OPERATION_TITLE[operation], failure.text);
+  return null;
+}
+
+/** Shows the failure of an operation without a dialog, and reads `refresh` again when the table says so. */
+function noticeFailed(operation: NoticeOperation, error: ApiError, refresh: string | null): void {
+  const failure = noticeFailure(operation, error.code);
+  const reread = () => void showChanges([refresh]);
+  if (failure.text === null) {
+    if (failure.refresh) reread();
+    return;
   }
-  // Other failures keep the dialog open without a message. Their text is not decided yet.
-  return '';
+  showNotice(OPERATION_TITLE[operation], failure.text, failure.refresh ? reread : undefined);
 }
 
 function renameDialog(entry: FileEntry): void {
@@ -88,7 +113,7 @@ function renameDialog(entry: FileEntry): void {
     value: entry.name,
     submit: async (name) => {
       const result = await settle(() => aiFinder().files.rename(entry.path, name));
-      if (!result.ok) return nameFailure(result.error, [parent]);
+      if (!result.ok) return dialogFailed('rename', result.error, [parent]);
       await showChanges([parent], result.value.path);
       return null;
     },
@@ -102,7 +127,7 @@ function newFolderDialog(folder: string): void {
     value: NEW_FOLDER_NAME,
     submit: async (name) => {
       const result = await settle(() => aiFinder().files.createFolder(folder, name));
-      if (!result.ok) return nameFailure(result.error, [folder]);
+      if (!result.ok) return dialogFailed('newFolder', result.error, [folder]);
       await showChanges([folder], result.value.path);
       return null;
     },
@@ -110,19 +135,22 @@ function newFolderDialog(folder: string): void {
 }
 
 /**
- * The folders an item can be copied or moved to, labelled with their whole
- * path joined by ` / `. Which folders to offer in the real app is not decided
- * yet (AIF-20 report), so none are offered and the dialog does not open, as
- * the prototype does when it has no folder to offer.
+ * Gathers the folders to offer, then opens the copy or move dialog. With no
+ * folder to offer it opens nothing, as the prototype does.
  */
-function transferDestinations(): { path: string; label: string }[] {
-  return [];
-}
-
-function transferDialog(entry: FileEntry, copy: boolean): void {
-  const options = transferDestinations();
+async function transferDialog(entry: FileEntry, copy: boolean): Promise<void> {
+  const browser = useBrowserStore.getState();
+  const view = browser.view;
+  const options = await transferDestinations({
+    entry,
+    copy,
+    places: browser.places,
+    openFolder: view ? { path: view.folder.path, entries: view.entries } : null,
+    listFolder: (path) => settle(() => aiFinder().files.listFolder(path)),
+  });
   if (!options.length) return;
   const source = parentOf(entry.path);
+  const operation = copy ? 'copy' : 'move';
   useMenuStore.getState().showDialog({
     kind: 'folder',
     title: copy ? '복사할 위치' : '이동할 위치',
@@ -131,14 +159,7 @@ function transferDialog(entry: FileEntry, copy: boolean): void {
       const request = { sources: [entry.path], destinationFolder: destination };
       const files = aiFinder().files;
       const result = await settle(() => (copy ? files.copy(request) : files.move(request)));
-      if (!result.ok) {
-        if (result.error.code === 'already-exists') return MOVE_NAME_TAKEN;
-        if (result.error.code === 'not-found') {
-          await showChanges([source, destination]);
-          return null;
-        }
-        return '';
-      }
+      if (!result.ok) return dialogFailed(operation, result.error, []);
       await showChanges([source, destination]);
       return null;
     },
@@ -146,9 +167,18 @@ function transferDialog(entry: FileEntry, copy: boolean): void {
 }
 
 async function moveToTrash(entry: FileEntry): Promise<void> {
-  await settle(() => aiFinder().files.trash([entry.path]));
-  // The list is read again whether or not it worked: a failure is most often an item already gone.
-  await showChanges([parentOf(entry.path)]);
+  const parent = parentOf(entry.path);
+  const result = await settle(() => aiFinder().files.trash([entry.path]));
+  if (!result.ok) {
+    noticeFailed('trash', result.error, parent);
+    return;
+  }
+  await showChanges([parent]);
+}
+
+async function openWithDefaultApp(entry: FileEntry): Promise<void> {
+  const result = await settle(() => aiFinder().files.openWithDefaultApp(entry.path));
+  if (!result.ok) noticeFailed('openWithDefaultApp', result.error, parentOf(entry.path));
 }
 
 const searchScopeActions: SearchScopeActions = {
@@ -199,16 +229,16 @@ export async function openItemMenu(entry: FileEntry, x: number, y: number): Prom
         useUiStore.getState().openDocument({ path: entry.path, mode: 'quicklook' });
       },
       openWithDefaultApp: () => {
-        void settle(() => aiFinder().files.openWithDefaultApp(entry.path));
+        void openWithDefaultApp(entry);
       },
       rename: () => {
         renameDialog(entry);
       },
       copy: () => {
-        transferDialog(entry, true);
+        void transferDialog(entry, true);
       },
       move: () => {
-        transferDialog(entry, false);
+        void transferDialog(entry, false);
       },
       moveToTrash: () => {
         void moveToTrash(entry);

@@ -18,7 +18,8 @@ type Submit<T> = (value: T) => Promise<string | null>;
 /**
  * A dialog over the window (screen contract "Dialog"): a name to type for
  * rename and new folder, a folder to choose for copy and move, or a question
- * to confirm. Its buttons are 취소 and 확인.
+ * to confirm. Its buttons are 취소 and 확인. A notice of a failed operation has
+ * only 닫기.
  */
 export type DialogRequest =
   | { kind: 'name'; title: string; value: string; submit: Submit<string> }
@@ -28,7 +29,9 @@ export type DialogRequest =
       options: { path: string; label: string }[];
       submit: Submit<string>;
     }
-  | { kind: 'confirm'; title: string; text: string; submit: Submit<null> };
+  | { kind: 'confirm'; title: string; text: string; submit: Submit<null> }
+  /** A failure notice with one button, 닫기. `closed` runs once it closes. */
+  | { kind: 'notice'; title: string; text: string; closed?: (() => void) | undefined };
 
 interface MenuState {
   menu: OpenMenu | null;

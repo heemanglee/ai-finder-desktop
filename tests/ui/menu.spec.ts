@@ -63,6 +63,12 @@ test.describe('item menu', () => {
     await expect(menu(page)).toHaveCount(1);
     await expect(menuItem(page, '기본 앱으로 열기')).toHaveCount(0);
     await expect(row(page, 'docs')).toHaveClass(/chosen/);
+
+    // A right-click on the empty area opens its menu; elsewhere it only closes the menu.
+    await page.locator('#browser').click({ button: 'right', position: { x: 300, y: 420 } });
+    await expect(menuLabels(page).first()).toHaveText('새 폴더');
+    await page.locator('#title').click({ button: 'right' });
+    await expect(menu(page)).toBeHidden();
   });
 
   test('stays inside the window near the bottom right', async ({ page }) => {
@@ -211,6 +217,78 @@ test.describe('name dialog', () => {
     await nameField(page).press('Enter');
     await expect(row(page, 'plans')).toHaveAttribute('aria-level', '2');
     await expect(row(page, 'plans')).toHaveClass(/chosen/);
+  });
+});
+
+const folderField = (page: Page) =>
+  page.getByRole('dialog').getByRole('combobox', { name: '대상 폴더' });
+
+/** Makes a preload file call fail with `code` in the page's mock API. */
+async function failCall(page: Page, call: string, code: string) {
+  await page.evaluate(
+    ({ name, error }) => {
+      const files = window.aiFinder.files as unknown as Record<string, unknown>;
+      files[name] = () => Promise.resolve({ ok: false, error: { code: error, message: error } });
+    },
+    { name: call, error: code },
+  );
+}
+
+test.describe('copy and move dialog', () => {
+  test('offers the gathered folders with 홈 first and moves the item', async ({ page }) => {
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '이동').click();
+    await expect(
+      page.getByRole('dialog').getByRole('heading', { name: '이동할 위치' }),
+    ).toBeVisible();
+    await expect(folderField(page)).toHaveValue('/홈');
+    await expect(folderField(page).locator('option').first()).toHaveText('홈');
+    // A move does not offer the folder the item is in.
+    await expect(folderField(page).locator('option[value="/홈/ai-finder"]')).toHaveCount(0);
+
+    await folderField(page).selectOption({ label: '홈 / 여행' });
+    await page.getByRole('button', { name: '확인' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(row(page, 'CLAUDE.md')).toHaveCount(0);
+  });
+
+  test('copies into the same folder with 복사본 1', async ({ page }) => {
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '복사').click();
+    await expect(
+      page.getByRole('dialog').getByRole('heading', { name: '복사할 위치' }),
+    ).toBeVisible();
+    await folderField(page).selectOption({ label: '홈 / ai-finder' });
+    await page.getByRole('button', { name: '확인' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(row(page, 'CLAUDE 복사본 1.md')).toHaveCount(1);
+  });
+
+  test('keeps the dialog open with the failure under the list', async ({ page }) => {
+    await failCall(page, 'move', 'access-denied');
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '이동').click();
+    await page.getByRole('button', { name: '확인' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(folderField(page)).toHaveJSProperty(
+      'validationMessage',
+      '이 위치에서 작업할 수 있는 권한이 없어요.',
+    );
+  });
+});
+
+test.describe('failure notice', () => {
+  test('shows a failed 휴지통으로 이동 in a notice with only 닫기', async ({ page }) => {
+    await failCall(page, 'trash', 'access-denied');
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '휴지통으로 이동').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: '휴지통으로 이동' })).toBeVisible();
+    await expect(dialog).toContainText('휴지통으로 이동할 수 있는 권한이 없어요.');
+    await expect(dialog.getByRole('button')).toHaveText(['닫기']);
+    await dialog.getByRole('button', { name: '닫기' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row(page, 'CLAUDE.md')).toHaveCount(1);
   });
 });
 

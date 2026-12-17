@@ -3,7 +3,8 @@ import { useMenuStore, type DialogRequest } from './store/menu-store';
 
 /**
  * The dialog of the menus (`#dialog` in the prototype): a native modal
- * `<dialog>` with a title, one field or a sentence, and 취소 / 확인. The name
+ * `<dialog>` with a title, one field or a sentence, and 취소 / 확인, or only
+ * 닫기 for a failure notice (prototype `modal(title, paragraph, null)`). The name
  * field opens with its text selected. A rejected input keeps the dialog open
  * and shows the message under the field. Esc and 취소 close it.
  */
@@ -15,6 +16,10 @@ export function Dialog() {
 
 function DialogWindow({ request }: { request: DialogRequest }) {
   const closeDialog = useMenuStore((state) => state.closeDialog);
+  const onClose = () => {
+    closeDialog();
+    if (request.kind === 'notice') request.closed?.();
+  };
   const ref = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement & HTMLSelectElement>(null);
   const okButton = useRef<HTMLButtonElement>(null);
@@ -52,7 +57,7 @@ function DialogWindow({ request }: { request: DialogRequest }) {
   };
 
   return (
-    <dialog id="dialog" ref={ref} onClose={closeDialog}>
+    <dialog id="dialog" ref={ref} onClose={onClose}>
       <form
         method="dialog"
         onSubmit={onSubmit}
@@ -92,15 +97,17 @@ function DialogWindow({ request }: { request: DialogRequest }) {
               ))}
             </select>
           )}
-          {request.kind === 'confirm' && <p>{request.text}</p>}
+          {(request.kind === 'confirm' || request.kind === 'notice') && <p>{request.text}</p>}
         </div>
         <div className="end">
           <button value="cancel" formNoValidate>
-            취소
+            {request.kind === 'notice' ? '닫기' : '취소'}
           </button>
-          <button id="ok" ref={okButton} value="ok" className="primary">
-            확인
-          </button>
+          {request.kind !== 'notice' && (
+            <button id="ok" ref={okButton} value="ok" className="primary">
+              확인
+            </button>
+          )}
         </div>
       </form>
     </dialog>
@@ -111,5 +118,6 @@ function DialogWindow({ request }: { request: DialogRequest }) {
 function submit(request: DialogRequest, value: string): Promise<string | null> {
   if (request.kind === 'name') return request.submit(value.trim());
   if (request.kind === 'folder') return request.submit(value);
+  if (request.kind === 'notice') return Promise.resolve(null);
   return request.submit(null);
 }
