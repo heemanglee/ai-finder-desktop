@@ -193,13 +193,14 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         turns: [...turns, turn],
       });
 
+      const attachedPaths = attachments.map((item) => item.path);
       asksInFlight += 1;
       let result: Result<AskStarted>;
       try {
         result = await aiFinder().assistant.ask({
           ...(conversation?.id ? { conversationId: conversation.id } : {}),
           rootPath,
-          attachedPaths: attachments.map((item) => item.path),
+          attachedPaths,
           question,
         });
       } catch (error) {
@@ -212,7 +213,8 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       if (request !== generation) return;
 
       if (!result.ok) {
-        const failure = askFailure(result.error.code);
+        // The failed question is not saved, so the conversation id stays as it was.
+        const failure = askFailure(result.error, attachedPaths);
         updateTurn(turn.key, (current) => ({
           ...current,
           stage: 'failed',

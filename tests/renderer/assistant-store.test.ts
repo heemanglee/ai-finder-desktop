@@ -156,6 +156,65 @@ describe('assistant store', () => {
     expect(useAssistantStore.getState().busy).toBe(false);
   });
 
+  it('names the attachment when an attached item is gone, and keeps the new conversation unsaved', async () => {
+    const api = createMockApi();
+    const ask = vi.spyOn(api.assistant, 'ask');
+    stop = await start(api);
+    const store = useAssistantStore.getState();
+    store.attach({ path: '/홈/ai-finder/없는 파일.md', name: '없는 파일.md', kind: 'file' });
+    store.setDraft('이 문서 요약해줘');
+
+    await store.ask();
+
+    const [turn] = turns();
+    if (!turn) throw new Error('no turn');
+    expect(progressText(turn, 'ai-finder')).toBe(
+      '첨부한 항목을 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.',
+    );
+    // The input and the chips are cleared as when the question is sent.
+    expect(useAssistantStore.getState()).toMatchObject({
+      draft: '',
+      attachments: [],
+      busy: false,
+      conversation: { id: null, rootPath: '/홈/ai-finder' },
+    });
+
+    // The failed question was not saved, so the next one starts a new conversation.
+    await useAssistantStore.getState().ask('다시 물어볼게');
+    expect(ask.mock.lastCall?.[0]).not.toHaveProperty('conversationId');
+  });
+
+  it('uses the folder wording when the conversation folder is gone', async () => {
+    stop = await start(createMockApi());
+    useAssistantStore.setState({ conversation: { id: null, rootPath: '/홈/없는 폴더' } });
+
+    await useAssistantStore.getState().ask('질문');
+
+    const [turn] = turns();
+    if (!turn) throw new Error('no turn');
+    expect(progressText(turn, '없는 폴더')).toBe(
+      '폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.',
+    );
+  });
+
+  it('keeps the conversation when the conversation being continued is gone', async () => {
+    stop = await start(createMockApi());
+    useAssistantStore.setState({ conversation: { id: 'gone', rootPath: '/홈/ai-finder' } });
+
+    await useAssistantStore.getState().ask('질문');
+
+    const [turn] = turns();
+    if (!turn) throw new Error('no turn');
+    expect(progressText(turn, 'ai-finder')).toBe(
+      '이전 대화를 찾을 수 없어요. 새 대화에서 다시 물어봐 주세요.',
+    );
+    // The panel does not switch to a new conversation by itself.
+    expect(useAssistantStore.getState().conversation).toEqual({
+      id: 'gone',
+      rootPath: '/홈/ai-finder',
+    });
+  });
+
   it('ignores the events of the old conversation after 새 대화', async () => {
     vi.useFakeTimers();
     stop = await start(createMockApi());

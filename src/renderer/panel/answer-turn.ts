@@ -1,5 +1,5 @@
 import type { AnswerEvent, Source } from '../../shared/assistant';
-import type { ApiErrorCode } from '../../shared/result';
+import type { ApiError, ApiErrorCode } from '../../shared/result';
 import type { ItemSearchState } from '../../shared/search-scope';
 
 // One question in the panel and the answer the preload events build for it.
@@ -76,21 +76,35 @@ export function applyAnswerEvent(turn: Turn, event: AnswerEvent): Turn {
 const ANSWER_FAILED = '답변을 만들지 못했어요. 다시 물어봐 주세요.';
 
 /**
- * The text that replaces the progress when `ask` itself fails. `cancelled` is
- * not shown (preload API "오류 코드").
+ * The text that replaces the progress when `ask` itself fails. Main checks the
+ * conversation, the model, the conversation's folder, and the attachments
+ * before it saves anything, and sends the path that failed. A path among this
+ * question's attachments gets the attachment wording, any other path the
+ * open-folder wording. `not-found` without a path means the conversation being
+ * continued is gone. `cancelled` is not shown (preload API "질문 시작 전 경로
+ * 확인과 패널 문구").
  */
-export function askFailure(code: ApiErrorCode): string | null {
-  switch (code) {
+export function askFailure(error: ApiError, attachedPaths: readonly string[]): string | null {
+  const attached = error.path !== undefined && attachedPaths.includes(error.path);
+  switch (error.code) {
     case 'cancelled':
       return null;
     case 'model-not-installed':
+      // Temporary: AIF-36 replaces it with the model install guide.
       return '모델을 내려받은 뒤에 물어볼 수 있어요.';
     case 'not-found':
-      return '폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.';
+      if (error.path === undefined) {
+        return '이전 대화를 찾을 수 없어요. 새 대화에서 다시 물어봐 주세요.';
+      }
+      return attached
+        ? '첨부한 항목을 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.'
+        : '폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.';
     case 'access-denied':
-      return '이 폴더를 열 수 있는 권한이 없어요.';
+      return attached
+        ? '첨부한 항목을 열 수 있는 권한이 없어요.'
+        : '이 폴더를 열 수 있는 권한이 없어요.';
     case 'temporarily-unavailable':
-      return '지금은 이 폴더를 열 수 없어요.';
+      return attached ? '지금은 첨부한 항목을 열 수 없어요.' : '지금은 이 폴더를 열 수 없어요.';
     default:
       return ANSWER_FAILED;
   }
@@ -148,6 +162,10 @@ export function sourceFolderLabel(source: Source): string {
 /** Why the source matched, as in the prototype's `sourceCard`. */
 export function sourceReason(source: Source): string {
   if (source.matchedIn === 'attachment') return '질문에 첨부한 자료예요.';
+  // A source found only by vector search has no question word in its text.
+  if (source.matchedIn === 'body' && source.matchedTerms.length === 0) {
+    return '질문과 비슷한 내용이 본문에 있어요.';
+  }
   const where = source.matchedIn === 'body' ? '본문' : '파일명';
   return `${where}에 ‘${source.matchedTerms.join('’, ‘')}’가 있어요.`;
 }

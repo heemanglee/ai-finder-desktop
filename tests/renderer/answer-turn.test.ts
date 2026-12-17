@@ -13,6 +13,7 @@ import {
 } from '../../src/renderer/panel/answer-turn';
 import type { Source } from '../../src/shared/assistant';
 import type { FileId } from '../../src/shared/files';
+import type { ApiErrorCode } from '../../src/shared/result';
 
 const source = (change: Partial<Source> = {}): Source => ({
   number: 1,
@@ -104,8 +105,49 @@ describe('progress of an answer', () => {
   });
 
   it('shows nothing for a cancelled ask', () => {
-    expect(askFailure('cancelled')).toBeNull();
-    expect(askFailure('internal')).toBe('답변을 만들지 못했어요. 다시 물어봐 주세요.');
+    expect(askFailure({ code: 'cancelled', message: '' }, [])).toBeNull();
+    expect(askFailure({ code: 'internal', message: '' }, [])).toBe(
+      '답변을 만들지 못했어요. 다시 물어봐 주세요.',
+    );
+    expect(askFailure({ code: 'invalid-input', message: '' }, [])).toBe(
+      '답변을 만들지 못했어요. 다시 물어봐 주세요.',
+    );
+  });
+
+  it('uses the attachment wording when the failed path is one of the attachments', () => {
+    const attached = ['/홈/ai-finder/README.md', '/홈/ai-finder/docs'];
+    const fail = (code: ApiErrorCode) =>
+      askFailure({ code, message: '', path: '/홈/ai-finder/docs' }, attached);
+
+    expect(fail('not-found')).toBe('첨부한 항목을 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.');
+    expect(fail('access-denied')).toBe('첨부한 항목을 열 수 있는 권한이 없어요.');
+    expect(fail('temporarily-unavailable')).toBe('지금은 첨부한 항목을 열 수 없어요.');
+  });
+
+  it('uses the open-folder wording for any other path', () => {
+    const attached = ['/홈/ai-finder/README.md'];
+    const fail = (code: ApiErrorCode) =>
+      askFailure({ code, message: '', path: '/홈/ai-finder' }, attached);
+
+    expect(fail('not-found')).toBe('폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.');
+    expect(fail('access-denied')).toBe('이 폴더를 열 수 있는 권한이 없어요.');
+    expect(fail('temporarily-unavailable')).toBe('지금은 이 폴더를 열 수 없어요.');
+    // Without attachments every path is the folder.
+    expect(askFailure({ code: 'access-denied', message: '', path: '/홈/ai-finder' }, [])).toBe(
+      '이 폴더를 열 수 있는 권한이 없어요.',
+    );
+  });
+
+  it('says the conversation is gone for not-found without a path', () => {
+    expect(askFailure({ code: 'not-found', message: '' }, ['/홈/ai-finder/README.md'])).toBe(
+      '이전 대화를 찾을 수 없어요. 새 대화에서 다시 물어봐 주세요.',
+    );
+  });
+
+  it('keeps the temporary wording for a missing model', () => {
+    expect(askFailure({ code: 'model-not-installed', message: '' }, [])).toBe(
+      '모델을 내려받은 뒤에 물어볼 수 있어요.',
+    );
   });
 });
 
@@ -129,6 +171,13 @@ describe('answer and source cards', () => {
     expect(sourceReason(source({ matchedIn: 'attachment', matchedTerms: [] }))).toBe(
       '질문에 첨부한 자료예요.',
     );
+  });
+
+  it('writes no empty quotes for a body source found only by vector search', () => {
+    const reason = sourceReason(source({ matchedIn: 'body', matchedTerms: [] }));
+
+    expect(reason).toBe('질문과 비슷한 내용이 본문에 있어요.');
+    expect(reason).not.toContain('‘');
   });
 
   it('tells why a source cannot be opened, and stays quiet for cancelled and invalid input', () => {
