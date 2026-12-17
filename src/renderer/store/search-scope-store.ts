@@ -4,8 +4,8 @@ import type { ApiError, Result } from '../../shared/result';
 import type { IncludedItem, IndexEvent, IndexJob } from '../../shared/search-scope';
 import { aiFinder } from '../api';
 import { pathSteps } from '../format';
-import { searchScopeFailure } from '../menu/failure-text';
-import { applyIndexEvent, baseName, count } from '../search-scope/jobs';
+import { confirmJobFailure, searchScopeFailure } from '../menu/failure-text';
+import { applyIndexEvent, baseName, count, visibleIncluded } from '../search-scope/jobs';
 import { refreshMarks } from '../search-scope/marks';
 import { focusItem } from '../views/focus-item';
 import { useBrowserStore } from './browser-store';
@@ -74,13 +74,15 @@ const SCOPE_CHANGES: readonly IndexEvent['type'][] = [
 ];
 
 export const useSearchScopeStore = create<SearchScopeState>()((set, get) => {
+  /** The included items the button and the popover show: none in the trash (prototype `includedItems`). */
+  const shownIncluded = () => visibleIncluded(get().included, useBrowserStore.getState().places);
+
   const readIncluded = async () => {
     const result = await settle(() => aiFinder().searchScope.includedItems());
     if (!result.ok) return;
-    const included = result.value;
-    set({ included, loaded: true });
-    // The status button and the popover go away with the last included item.
-    if (!included.length && get().popoverOpen) set({ popoverOpen: false });
+    set({ included: result.value, loaded: true });
+    // The status button and the popover go away with the last included item outside the trash.
+    if (!shownIncluded().length && get().popoverOpen) set({ popoverOpen: false });
   };
 
   /**
@@ -93,6 +95,12 @@ export const useSearchScopeStore = create<SearchScopeState>()((set, get) => {
     set({ jobs: result.value });
     const waiting = result.value.find((job) => job.status === 'awaiting-confirmation');
     if (waiting) askToConfirm(waiting.id, waiting.total);
+  };
+
+  /** Reads the jobs again after a confirmation that no longer applies. It asks nothing. */
+  const reloadJobs = async () => {
+    const result = await settle(() => aiFinder().searchScope.jobs());
+    if (result.ok) set({ jobs: result.value });
   };
 
   const readMarks = async () => {
@@ -134,10 +142,16 @@ export const useSearchScopeStore = create<SearchScopeState>()((set, get) => {
     if (current !== undefined) await browser.openFolder(current);
   };
 
-  /** The large folder confirmation (screen contract "큰 폴더 확인"). */
+  /**
+   * The large folder confirmation (screen contract "큰 폴더 확인"). A failed 포함
+   * shows its text under the dialog text and keeps the dialog, and 포함 again
+   * retries. `cancelled` closes it without a text (MVP spec "독립 검증에서 정한 동작").
+   */
   const askToConfirm = (jobId: string, total: number) => {
     const job = get().jobs.find((candidate) => candidate.id === jobId);
     const name = job?.rootPath ? baseName(job.rootPath) : '';
+    // Whether the last 포함 failed with `not-found`: then 취소 reads the jobs again.
+    let notFound = false;
     useMenuStore.getState().showDialog({
       kind: 'confirm',
       title: `문서 ${count(total)}개를 검색 대상에 포함할까요?`,
@@ -151,10 +165,30 @@ export const useSearchScopeStore = create<SearchScopeState>()((set, get) => {
           set((state) => ({
             jobs: state.jobs.map((known) => (known.id === jobId ? result.value : known)),
           }));
+          return null;
         }
-        return null;
+        // `invalid-input` does not happen in normal use: the job id comes from main.
+        if (result.error.code === 'invalid-input') {
+          console.warn('searchScope.confirmJob:', result.error.message);
+        }
+        const failure = confirmJobFailure(result.error.code);
+        if (failure.kind === 'close') {
+          void reloadJobs();
+          return null;
+        }
+        notFound = failure.notFound;
+        return failure.text;
       },
-      cancelled: () => void get().cancelJob(jobId),
+      cancelled: () => {
+        if (!notFound) {
+          void get().cancelJob(jobId);
+          return;
+        }
+        // Main no longer knows the job, so cancelling it may fail too. The dialog closes anyway.
+        void get()
+          .cancelJob(jobId)
+          .then(() => reloadJobs());
+      },
     });
   };
 
@@ -183,7 +217,7 @@ export const useSearchScopeStore = create<SearchScopeState>()((set, get) => {
       void readMarks();
     },
     openPopover: () => {
-      if (get().included.length) set({ popoverOpen: true });
+      if (shownIncluded().length) set({ popoverOpen: true });
     },
     closePopover: () => {
       set({ popoverOpen: false });

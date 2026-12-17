@@ -153,3 +153,26 @@ export function searchScopeFailure(
   }
   return { text: SCOPE_FAILED[call], refresh: false };
 }
+
+/**
+ * What the large folder confirmation does when 포함 (`searchScope.confirmJob`)
+ * fails (MVP spec "독립 검증에서 정한 동작"):
+ * - `field`: stays open with `text` under the dialog text. 포함 again retries.
+ * - `close`: closes without a text and reads the jobs again. `cancelled` means the
+ *   job no longer waits for confirmation, so pressing 포함 again would do the same.
+ * `notFound` tells 취소 to close and read the jobs again even if cancelling fails.
+ */
+export type ConfirmJobFailure =
+  { kind: 'field'; text: string; notFound: boolean } | { kind: 'close' };
+
+export function confirmJobFailure(code: ApiErrorCode): ConfirmJobFailure {
+  if (code === 'cancelled') return { kind: 'close' };
+  if (code === 'not-found') {
+    return {
+      kind: 'field',
+      text: '이 작업을 찾을 수 없어요. 취소한 뒤 다시 검색 대상에 포함해 주세요.',
+      notFound: true,
+    };
+  }
+  return { kind: 'field', text: SCOPE_FAILED.include, notFound: false };
+}

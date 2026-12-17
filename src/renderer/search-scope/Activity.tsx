@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { IndexJob } from '../../shared/search-scope';
+import type { SidebarPlace } from '../../shared/files';
+import type { IncludedItem, IndexJob } from '../../shared/search-scope';
 import { FileIcon } from '../FileIcon';
 import { Icon } from '../Icon';
 import { useBrowserStore } from '../store/browser-store';
@@ -16,6 +17,7 @@ import {
   jobPercent,
   jobStateLabel,
   jobTitle,
+  visibleIncluded,
   type IncludedRow,
 } from './jobs';
 import { SKIP_REASONS } from '../SearchMark';
@@ -23,6 +25,13 @@ import { SKIP_REASONS } from '../SearchMark';
 // The toolbar's search scope status button and its popover (screen contract
 // "반영 상태 표시", "포함한 항목 목록"). Element ids and classes follow the
 // prototype's index.html so finder.css applies unchanged.
+
+/** The included items outside the trash, which the button and the popover go by. */
+const useShownIncluded = () => {
+  const included = useSearchScopeStore((state) => state.included);
+  const places = useBrowserStore((state) => state.places);
+  return visibleIncluded(included, places);
+};
 
 /** The home place, where crumbs start. */
 const useHomePath = () =>
@@ -53,9 +62,14 @@ export function JobBar({ job }: { job: IndexJob }) {
  */
 export function ActivityButton() {
   const jobs = useSearchScopeStore((state) => state.jobs);
-  const shown = useSearchScopeStore((state) => state.included.length > 0);
+  const shown = useShownIncluded().length > 0;
   const open = useSearchScopeStore((state) => state.popoverOpen);
   const toggle = useSearchScopeStore((state) => state.togglePopover);
+  const closePopover = useSearchScopeStore((state) => state.closePopover);
+  // The popover goes with the button, as the prototype's `renderActivity` closes it.
+  useEffect(() => {
+    if (!shown && open) closePopover();
+  }, [shown, open, closePopover]);
   const running = activeJob(jobs);
   const title = running ? `검색 대상 반영 중 · ${jobTitle(running)}` : '검색 대상 반영 상태';
   let symbol;
@@ -215,6 +229,25 @@ export function JobCards({ jobs, homePath }: { jobs: IndexJob[]; homePath: strin
   );
 }
 
+/** The "포함한 항목" list, leaving out what is in the trash (prototype `includedItems`). */
+export function IncludedList({
+  included,
+  places,
+  homePath,
+}: {
+  included: readonly IncludedItem[];
+  places: readonly SidebarPlace[];
+  homePath: string | undefined;
+}) {
+  return (
+    <ul id="included" className="included" role="list" aria-label="포함한 항목">
+      {includedRows(visibleIncluded(included, places)).map((row) => (
+        <IncludedItemRow key={row.path} row={row} homePath={homePath} />
+      ))}
+    </ul>
+  );
+}
+
 /** Clicks inside these keep the popover open: itself, its button, the menu, and dialogs. */
 const KEEPS_POPOVER = '#activity-pop, #activity, #menu, dialog';
 
@@ -227,6 +260,7 @@ export function ActivityPopover() {
   const open = useSearchScopeStore((state) => state.popoverOpen);
   const jobs = useSearchScopeStore((state) => state.jobs);
   const included = useSearchScopeStore((state) => state.included);
+  const places = useBrowserStore((state) => state.places);
   const closePopover = useSearchScopeStore((state) => state.closePopover);
   const homePath = useHomePath();
   const ref = useRef<HTMLDivElement>(null);
@@ -273,11 +307,7 @@ export function ActivityPopover() {
       <h2>검색 대상 반영</h2>
       <JobCards jobs={jobs} homePath={homePath} />
       <h2 className="included-title">포함한 항목</h2>
-      <ul id="included" className="included" role="list" aria-label="포함한 항목">
-        {includedRows(included).map((row) => (
-          <IncludedItemRow key={row.path} row={row} homePath={homePath} />
-        ))}
-      </ul>
+      <IncludedList included={included} places={places} homePath={homePath} />
       <small className="activity-foot">
         반영하는 동안에도 다른 폴더를 둘러보고 질문할 수 있어요.
       </small>

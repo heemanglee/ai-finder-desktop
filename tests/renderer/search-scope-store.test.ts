@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockApi } from '../../src/preload/mock';
 import { openAreaMenu, openItemMenu } from '../../src/renderer/menu/commands';
 import { BUSY_HINT, BUSY_LABEL } from '../../src/renderer/menu/search-scope-menu';
-import { JobCards } from '../../src/renderer/search-scope/Activity';
+import { IncludedList, JobCards } from '../../src/renderer/search-scope/Activity';
+import { visibleIncluded } from '../../src/renderer/search-scope/jobs';
 import { noticeContent } from '../../src/renderer/search-scope/IndexNotice';
 import { useBrowserStore } from '../../src/renderer/store/browser-store';
 import { useMenuStore } from '../../src/renderer/store/menu-store';
 import { useSearchScopeStore } from '../../src/renderer/store/search-scope-store';
 import type { AiFinderApi } from '../../src/shared/api';
-import type { FileEntry } from '../../src/shared/files';
+import type { FileEntry, SidebarPlace } from '../../src/shared/files';
 import type { ApiErrorCode, Result } from '../../src/shared/result';
 import type { IndexJob } from '../../src/shared/search-scope';
 
@@ -369,5 +370,148 @@ describe('the panel notice', () => {
     });
     expect(noticeContent(`${TRAVEL}/사진`, scope(null))?.kind).toBe('progress');
     expect(store().popoverOpen).toBe(false);
+  });
+});
+
+describe('a failed 포함 in the large folder confirmation', () => {
+  /** Includes the large folder and returns its confirmation, which the mock asks after 400ms. */
+  async function confirmation() {
+    await store().include('/홈/자료 보관함', { title: '검색 대상에 포함', reveal: true });
+    await vi.advanceTimersByTimeAsync(400);
+    const request = dialog();
+    if (request?.kind !== 'confirm') throw new Error('no confirm dialog');
+    return request;
+  }
+
+  it('keeps the dialog with the internal text and retries on 포함', async () => {
+    const request = await confirmation();
+    const confirmJob = vi
+      .spyOn(api.searchScope, 'confirmJob')
+      .mockImplementationOnce(() => fail('internal'));
+
+    await expect(request.submit(null)).resolves.toBe('검색 대상에 포함하지 못했어요.');
+    expect(store().jobs[0]?.status).toBe('awaiting-confirmation');
+
+    await expect(request.submit(null)).resolves.toBeNull();
+    expect(confirmJob).toHaveBeenCalledTimes(2);
+    expect(store().jobs[0]?.status).toBe('running');
+  });
+
+  it('uses the internal text for invalid-input and other codes, and warns for invalid-input', async () => {
+    const request = await confirmation();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(api.searchScope, 'confirmJob')
+      .mockImplementationOnce(() => fail('invalid-input'))
+      .mockImplementationOnce(() => fail('access-denied'));
+
+    await expect(request.submit(null)).resolves.toBe('검색 대상에 포함하지 못했어요.');
+    expect(warn).toHaveBeenCalledWith('searchScope.confirmJob:', 'invalid-input from main');
+    await expect(request.submit(null)).resolves.toBe('검색 대상에 포함하지 못했어요.');
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes without a text and reads the jobs again when cancelled', async () => {
+    const request = await confirmation();
+    vi.spyOn(api.searchScope, 'confirmJob').mockImplementationOnce(() => fail('cancelled'));
+    const jobs = vi.spyOn(api.searchScope, 'jobs');
+    const cancelJob = vi.spyOn(api.searchScope, 'cancelJob');
+
+    await expect(request.submit(null)).resolves.toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(jobs).toHaveBeenCalledTimes(1);
+    expect(cancelJob).not.toHaveBeenCalled();
+  });
+
+  it('shows the not-found text, and 취소 closes and reads the jobs again even if cancelling fails', async () => {
+    const request = await confirmation();
+    vi.spyOn(api.searchScope, 'confirmJob').mockImplementationOnce(() => fail('not-found'));
+    const cancelJob = vi
+      .spyOn(api.searchScope, 'cancelJob')
+      .mockImplementationOnce(() => fail('not-found'));
+    const jobs = vi.spyOn(api.searchScope, 'jobs');
+
+    await expect(request.submit(null)).resolves.toBe(
+      '이 작업을 찾을 수 없어요. 취소한 뒤 다시 검색 대상에 포함해 주세요.',
+    );
+    expect(jobs).not.toHaveBeenCalled();
+
+    // 취소 as the dialog does it: it closes, then runs `cancelled`.
+    useMenuStore.getState().closeDialog();
+    request.cancelled?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancelJob).toHaveBeenCalledTimes(1);
+    expect(jobs).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+  });
+
+  it('cancels without reading the jobs again after a failure other than not-found', async () => {
+    const request = await confirmation();
+    vi.spyOn(api.searchScope, 'confirmJob').mockImplementationOnce(() => fail('internal'));
+    const jobs = vi.spyOn(api.searchScope, 'jobs');
+
+    await request.submit(null);
+    useMenuStore.getState().closeDialog();
+    request.cancelled?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store().jobs[0]?.status).toBe('cancelled');
+    expect(jobs).not.toHaveBeenCalled();
+  });
+});
+
+describe('included items in the trash', () => {
+  const TRASH = '/휴지통';
+  const places = () => useBrowserStore.getState().places;
+
+  it('leaves out included items and excluded paths in the trash', () => {
+    expect(places().some((place) => place.role === 'trash' && place.path === TRASH)).toBe(true);
+    const included = [
+      { path: PROJECT, excludedPaths: [`${PROJECT}/CLAUDE.md`] },
+      { path: `${TRASH}/옛 메모`, excludedPaths: [`${TRASH}/옛 메모/a.txt`] },
+      { path: HOME, excludedPaths: [`${TRASH}/b.txt`, TRAVEL] },
+    ];
+
+    expect(visibleIncluded(included, places())).toEqual([
+      { path: PROJECT, excludedPaths: [`${PROJECT}/CLAUDE.md`] },
+      { path: HOME, excludedPaths: [TRAVEL] },
+    ]);
+  });
+
+  it('leaves out nothing without a trash place, as on Windows', () => {
+    const windows: SidebarPlace[] = places().filter((place) => place.role !== 'trash');
+    const included = [{ path: `${TRASH}/옛 메모`, excludedPaths: [`${TRASH}/옛 메모/a.txt`] }];
+
+    expect(visibleIncluded(included, windows)).toEqual(included);
+  });
+
+  it('lists only the items outside the trash in the popover', () => {
+    const included = [
+      { path: PROJECT, excludedPaths: [] },
+      { path: `${TRASH}/옛 메모`, excludedPaths: [] },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(IncludedList, { included, places: places(), homePath: HOME }),
+    );
+    expect(html).toContain('ai-finder');
+    expect(html).not.toContain('옛 메모');
+  });
+
+  it('hides the status button and keeps the popover shut when every included item is in the trash', async () => {
+    vi.spyOn(api.searchScope, 'includedItems').mockImplementation(() =>
+      Promise.resolve({ ok: true, value: [{ path: `${TRASH}/옛 메모`, excludedPaths: [] }] }),
+    );
+    store().openPopover();
+    expect(store().popoverOpen).toBe(true);
+
+    // The next read of the included items finds only the one in the trash.
+    store().receive({ type: 'cancelled', jobId: 'job-none' });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(store().included).toHaveLength(1);
+    expect(store().popoverOpen).toBe(false);
+    store().openPopover();
+    expect(store().popoverOpen).toBe(false);
+    // ActivityButton hides itself by the same list.
+    expect(visibleIncluded(store().included, places())).toEqual([]);
   });
 });

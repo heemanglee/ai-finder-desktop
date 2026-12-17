@@ -1,6 +1,7 @@
+import type { SidebarPlace } from '../../shared/files';
 import type { IncludedItem, IndexEvent, IndexJob, JobStatus } from '../../shared/search-scope';
 import { columnFolders, pathSteps } from '../format';
-import { isSameOrInside } from '../menu/menu-model';
+import { isInTrash, isSameOrInside } from '../menu/menu-model';
 import { inSearchScope, isSearchableFile } from '../menu/search-scope-menu';
 
 // What the search scope popover, the toolbar button, and the panel notice show
@@ -196,6 +197,24 @@ export function applyIndexEvent(jobs: readonly IndexJob[], event: IndexEvent): I
 export interface IncludedRow {
   path: string;
   excludedPaths: string[];
+}
+
+/**
+ * The included items the screen shows: those in the trash and the excluded paths
+ * in the trash left out, as the prototype's `includedItems` and `exclusionsOf` do.
+ * Main returns them all (MVP spec "독립 검증에서 정한 동작"). The status button
+ * and the popover go by this list. Without a `trash` place (Windows) nothing is left out.
+ */
+export function visibleIncluded(
+  included: readonly IncludedItem[],
+  places: readonly SidebarPlace[],
+): IncludedItem[] {
+  return included
+    .filter((item) => !isInTrash(item.path, places))
+    .map((item) => ({
+      ...item,
+      excludedPaths: item.excludedPaths.filter((path) => !isInTrash(path, places)),
+    }));
 }
 
 /**
