@@ -1,8 +1,11 @@
 import { useEffect } from 'react';
 import { FileView } from './FileView';
 import { IconSprite } from './Icon';
+import { openAreaMenu } from './menu/commands';
 import { PathBar } from './PathBar';
 import { aiFinder } from './api';
+import { ContextMenu } from './ContextMenu';
+import { Dialog } from './Dialog';
 import { Panel } from './panel/Panel';
 import { shortcutAction } from './shortcuts';
 import { Sidebar } from './Sidebar';
@@ -13,6 +16,8 @@ import { Toolbar } from './Toolbar';
 
 /** Clicks on these keep the selection: items, buttons, column headers, and the previews. */
 const KEEPS_SELECTION = '[data-path], button, th, .preview-column, .stage';
+/** Right-clicks on these do not open the empty area's menu, as in the prototype. */
+const NOT_EMPTY_AREA = '[data-path], button, th';
 
 /**
  * The window frame: sidebar, toolbar, file view, assistant panel, and path bar.
@@ -81,6 +86,11 @@ export function App() {
                   useViewStore.getState().clearSelection();
                 }
               }}
+              onContextMenu={(event) => {
+                if (event.target instanceof Element && event.target.closest(NOT_EMPTY_AREA)) return;
+                event.preventDefault();
+                void openAreaMenu(event.clientX, event.clientY);
+              }}
             >
               <FileView />
             </article>
@@ -91,6 +101,8 @@ export function App() {
           </nav>
         </section>
       </main>
+      <ContextMenu />
+      <Dialog />
     </>
   );
 }

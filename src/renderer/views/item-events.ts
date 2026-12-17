@@ -2,6 +2,8 @@ import type { DragEvent, KeyboardEvent, MouseEvent } from 'react';
 import type { FileEntry } from '../../shared/files';
 import { aiFinder } from '../api';
 import { endItemDrag, startItemDrag } from '../drag';
+import { openItemMenu } from '../menu/commands';
+import { focusItem } from './focus-item';
 import { clickSelectMode } from '../shortcuts';
 import { useViewStore } from '../store/view-store';
 
@@ -18,12 +20,7 @@ function itemOrder(scope = ''): string[] {
   );
 }
 
-/** Moves keyboard focus to an item and scrolls it into view. */
-export function focusItem(path: string): void {
-  const node = document.querySelector<HTMLElement>(`#view [data-path="${CSS.escape(path)}"]`);
-  node?.focus({ preventScroll: true });
-  node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-}
+export { focusItem };
 
 /** Whether a key press carries ⌘, Ctrl, or Alt, which belong to the app shortcuts. */
 export function hasCommandKey(event: KeyboardEvent): boolean {
@@ -53,6 +50,12 @@ export function itemProps(entry: FileEntry, scope = '') {
     },
     onDoubleClick: (event: MouseEvent) => {
       if (!onDisclosure(event)) useViewStore.getState().open(entry);
+    },
+    // Right-click selects the item alone and opens its menu.
+    onContextMenu: (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void openItemMenu(entry, event.clientX, event.clientY);
     },
     // Dropping an item on the panel attaches it to the next question.
     draggable: true,
