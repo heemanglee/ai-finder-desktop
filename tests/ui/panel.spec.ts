@@ -147,6 +147,37 @@ test('a source whose file is gone says so on its card', async ({ page }) => {
   await expect(page.locator('#title')).toHaveText('ai-finder');
 });
 
+test('after the first question fails, the scope and the next question follow the open folder', async ({
+  page,
+}) => {
+  await openPanel(page);
+  await ui(page).row('docs').dblclick();
+  await expect(page.locator('#title')).toHaveText('docs');
+  await expect(page.locator('#scope')).toHaveText('홈 › ai-finder › docs 및 하위 폴더에서 찾아요');
+  // The open folder is moved to the trash before the question is sent.
+  await page.evaluate(() => window.aiFinder.files.trash(['/홈/ai-finder/docs']));
+  await ui(page).query.fill('명세 찾아줘');
+  await ui(page).query.press('Enter');
+  await expect(ui(page).status('폴더를 찾을 수 없어요.')).toBeVisible();
+
+  await page.getByRole('button', { name: '뒤로' }).click();
+  await expect(page.locator('#title')).toHaveText('ai-finder');
+  // No conversation was started, so the scope is the folder open now.
+  await expect(page.locator('#scope')).toHaveText('홈 › ai-finder 및 하위 폴더에서 찾아요');
+
+  await ui(page).query.fill('AGENTS.md의 작업 지침은 뭐야?');
+  await ui(page).query.press('Enter');
+  await expect(ui(page).status('검색 완료')).toBeVisible();
+  // The failed question and its text stay above the answer.
+  await expect(page.locator('.turn')).toHaveCount(2);
+  await expect(ui(page).status('폴더를 찾을 수 없어요.')).toBeVisible();
+
+  // The conversation was started in ai-finder, so its folder is fixed now.
+  await ui(page).row('desktop').dblclick();
+  await expect(page.locator('#title')).toHaveText('desktop');
+  await expect(page.locator('#scope')).toHaveText('홈 › ai-finder 및 하위 폴더에서 찾아요');
+});
+
 test('새 대화 clears the thread and shows the welcome screen again', async ({ page }) => {
   await openPanel(page);
   await page.getByRole('button', { name: 'AGENTS.md의 작업 지침은 뭐야?' }).click();

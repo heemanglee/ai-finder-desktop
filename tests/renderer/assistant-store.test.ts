@@ -176,7 +176,8 @@ describe('assistant store', () => {
       draft: '',
       attachments: [],
       busy: false,
-      conversation: { id: null, rootPath: '/홈/ai-finder' },
+      // No conversation was started, so its folder is not fixed.
+      conversation: { id: null, rootPath: null },
     });
 
     // The failed question was not saved, so the next one starts a new conversation.
@@ -195,6 +196,40 @@ describe('assistant store', () => {
     expect(progressText(turn, '없는 폴더')).toBe(
       '폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.',
     );
+  });
+
+  it('lets the next question follow the open folder after the first question failed', async () => {
+    vi.useFakeTimers();
+    const api = createMockApi();
+    const ask = vi.spyOn(api.assistant, 'ask');
+    stop = await start(api);
+    await useBrowserStore.getState().openFolder('/홈/ai-finder/docs');
+    // The open folder is moved to the trash before the question is sent.
+    await api.files.trash(['/홈/ai-finder/docs']);
+
+    await useAssistantStore.getState().ask('명세 찾아줘');
+
+    expect(ask.mock.lastCall?.[0]).toMatchObject({ rootPath: '/홈/ai-finder/docs' });
+    const [failed] = turns();
+    if (!failed) throw new Error('no turn');
+    expect(progressText(failed, 'docs')).toBe(
+      '폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.',
+    );
+    expect(useAssistantStore.getState().conversation).toEqual({ id: null, rootPath: null });
+
+    await useBrowserStore.getState().openFolder('/홈/ai-finder');
+    await useAssistantStore.getState().ask('AGENTS.md의 작업 지침은 뭐야?');
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(ask.mock.lastCall?.[0]).toMatchObject({ rootPath: '/홈/ai-finder' });
+    expect(ask.mock.lastCall?.[0]).not.toHaveProperty('conversationId');
+    // The failed question and its text stay in the thread.
+    expect(turns().map((turn) => turn.stage)).toEqual(['failed', 'done']);
+    // Once main has started the conversation, its folder is fixed.
+    expect(useAssistantStore.getState().conversation).toEqual({
+      id: 'conversation-1',
+      rootPath: '/홈/ai-finder',
+    });
   });
 
   it('keeps the conversation when the conversation being continued is gone', async () => {

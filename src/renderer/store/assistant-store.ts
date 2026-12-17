@@ -31,11 +31,14 @@ interface AssistantState {
   /** Suggested questions for the folder open in the browser. */
   suggestions: string[];
   /**
-   * The conversation shown in the panel, or null for the welcome screen. Its
-   * folder is fixed when the first question is asked. The id is null until
-   * main has started the conversation.
+   * The conversation shown in the panel, or null for the welcome screen. The id
+   * is null until main has started the conversation. The folder is fixed when a
+   * question is sent and stays fixed once main has started the conversation.
+   * When the first question fails, nothing is started, so the folder is null
+   * again: the scope line and the next question follow the folder open in the
+   * browser, as the prototype's `chatRoot ?? current` does.
    */
-  conversation: { id: string | null; rootPath: string } | null;
+  conversation: { id: string | null; rootPath: string | null } | null;
   turns: Turn[];
   /** Whether a question is being answered. The send button is off meanwhile. */
   busy: boolean;
@@ -189,7 +192,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
         draft: '',
         attachments: [],
         busy: true,
-        conversation: conversation ?? { id: null, rootPath },
+        conversation: { id: conversation?.id ?? null, rootPath },
         turns: [...turns, turn],
       });
 
@@ -214,13 +217,20 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
 
       if (!result.ok) {
         // The failed question is not saved, so the conversation id stays as it was.
+        // Without an id no conversation was started, so its folder is not fixed.
         const failure = askFailure(result.error, attachedPaths);
         updateTurn(turn.key, (current) => ({
           ...current,
           stage: 'failed',
           failure: failure ?? '',
         }));
-        set({ busy: false });
+        set((state) => ({
+          busy: false,
+          conversation: state.conversation && {
+            ...state.conversation,
+            rootPath: state.conversation.id === null ? null : state.conversation.rootPath,
+          },
+        }));
         return;
       }
       const { requestId, conversationId } = result.value;
