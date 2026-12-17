@@ -482,6 +482,47 @@ describe('mock preload assistant', () => {
       ]);
     });
 
+    it('returns the failed path with no event: the folder, the fixed folder, or the attached item', async () => {
+      const { api, events } = setup();
+      const missing = `${PROJECT}/없는 파일.md`;
+
+      expect(await api.assistant.ask({ ...AGENTS_QUESTION, rootPath: '/홈/없는 폴더' })).toEqual({
+        ok: false,
+        error: { code: 'not-found', message: 'No folder at /홈/없는 폴더.', path: '/홈/없는 폴더' },
+      });
+      expect(
+        await api.assistant.ask({
+          ...AGENTS_QUESTION,
+          attachedPaths: [`${PROJECT}/AGENTS.md`, missing],
+        }),
+      ).toMatchObject({ ok: false, error: { code: 'not-found', path: missing } });
+
+      // A follow-up checks the folder fixed by the first question, not the one it is asked from.
+      const { conversationId } = await askAndFinish(api, events, AGENTS_QUESTION);
+      const before = events.length;
+      expect(
+        await api.assistant.ask({
+          ...AGENTS_QUESTION,
+          conversationId,
+          rootPath: '/홈/없는 폴더',
+          attachedPaths: [missing],
+        }),
+      ).toMatchObject({ ok: false, error: { code: 'not-found', path: missing } });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(events).toHaveLength(before);
+    });
+
+    it('checks the conversation before the models', async () => {
+      const { api } = setup({ models: 'missing' });
+
+      expect(
+        await api.assistant.ask({ ...AGENTS_QUESTION, conversationId: 'conversation-404' }),
+      ).toEqual({
+        ok: false,
+        error: { code: 'not-found', message: 'No conversation conversation-404.' },
+      });
+    });
+
     it('saves nothing when the models are not installed', async () => {
       const { api } = setup({ models: 'missing' });
 

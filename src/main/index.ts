@@ -1,5 +1,8 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, ipcMain, screen, utilityProcess } from 'electron';
+import { localAnswerGenerator } from './assistant/answer-generator';
+import { modelsInstalledIn, registerAssistantIpc } from './assistant/assistant-ipc';
+import { AssistantService } from './assistant/assistant-service';
 import { registerBrowseIpc } from './files/browse-ipc';
 import { registerWatchIpc } from './files/watch-ipc';
 import { IndexingWorker } from './indexing-worker';
@@ -21,6 +24,15 @@ const indexingWorker = new IndexingWorker(() =>
 registerSearchScopeIpc(ipcMain, indexingWorker, (channel, payload) => {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, payload);
 });
+
+registerAssistantIpc(
+  ipcMain,
+  new AssistantService({
+    modelsInstalled: () => modelsInstalledIn(app.getPath('userData')),
+    searchBodies: (request) => indexingWorker.request({ method: 'search', ...request }),
+    answers: localAnswerGenerator(indexingWorker),
+  }),
+);
 
 registerBrowseIpc(ipcMain, { platform: process.platform, getPath: (name) => app.getPath(name) });
 registerWatchIpc(ipcMain);

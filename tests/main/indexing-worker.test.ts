@@ -44,6 +44,25 @@ describe('the main-side indexing worker client', () => {
     await expect(reply).resolves.toEqual({ ok: true, value: job });
   });
 
+  it('passes the streamed answer text of a request to its listener until it is answered', async () => {
+    const { worker, processes } = setup();
+    const texts: string[] = [];
+    const prompt = { system: '지침', user: '질문' };
+    const reply = worker.request({ method: 'answer', prompt }, (text) => texts.push(text));
+    const child = processes[0] as FakeProcess;
+    const id = child.lastRequestId();
+    expect(child.sent).toEqual([{ type: 'request', id, method: 'answer', prompt }]);
+
+    child.send({ type: 'answer-text', id, text: '체크인은 ' });
+    child.send({ type: 'answer-text', id: id + 1, text: '다른 요청' });
+    child.send({ type: 'answer-text', id, text: '오후 3시예요.' });
+    child.send({ type: 'response', id, result: { ok: true, value: '체크인은 오후 3시예요.' } });
+    child.send({ type: 'answer-text', id, text: '늦게 온 글' });
+
+    await expect(reply).resolves.toEqual({ ok: true, value: '체크인은 오후 3시예요.' });
+    expect(texts).toEqual(['체크인은 ', '오후 3시예요.']);
+  });
+
   it('matches each response to its request by id', async () => {
     const { worker, processes } = setup();
     const first = worker.request({ method: 'refresh' });
