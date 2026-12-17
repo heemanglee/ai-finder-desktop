@@ -6,7 +6,8 @@ import { useMenuStore, type DialogRequest } from './store/menu-store';
  * `<dialog>` with a title, one field or a sentence, and 취소 / 확인, or only
  * 닫기 for a failure notice (prototype `modal(title, paragraph, null)`). The name
  * field opens with its text selected. A rejected input keeps the dialog open
- * and shows the message under the field. Esc and 취소 close it.
+ * and shows the message under the field. 확인 or Enter again retries with the same
+ * value, and changing the value clears the message. Esc and 취소 close it.
  */
 export function Dialog() {
   const dialog = useMenuStore((state) => state.dialog);
@@ -24,6 +25,14 @@ function DialogWindow({ request }: { request: DialogRequest }) {
   const field = useRef<HTMLInputElement & HTMLSelectElement>(null);
   const okButton = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
+
+  // The last failure stays on the field as its validity message, and a field with one
+  // fails the browser's form check, which would stop the submit before onSubmit runs.
+  // Confirming again with the same value retries the operation, so the message is
+  // dropped right before the form is checked. A new failure puts it back.
+  const clearFailure = () => {
+    field.current?.setCustomValidity('');
+  };
 
   useEffect(() => {
     const node = ref.current;
@@ -66,6 +75,7 @@ function DialogWindow({ request }: { request: DialogRequest }) {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
           if (!(event.target instanceof HTMLInputElement)) return;
           event.preventDefault();
+          clearFailure();
           event.currentTarget.requestSubmit(okButton.current);
         }}
       >
@@ -104,7 +114,7 @@ function DialogWindow({ request }: { request: DialogRequest }) {
             {request.kind === 'notice' ? '닫기' : '취소'}
           </button>
           {request.kind !== 'notice' && (
-            <button id="ok" ref={okButton} value="ok" className="primary">
+            <button id="ok" ref={okButton} value="ok" className="primary" onClick={clearFailure}>
               확인
             </button>
           )}

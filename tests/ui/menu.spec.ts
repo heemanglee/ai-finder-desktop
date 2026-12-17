@@ -234,6 +234,143 @@ async function failCall(page: Page, call: string, code: string) {
   );
 }
 
+/**
+ * Makes the first call of a preload file call fail with `code` and lets later calls
+ * through, counting every call in `window.__calls`.
+ */
+async function failOnce(page: Page, call: string, code: string) {
+  await page.evaluate(
+    ({ name, error }) => {
+      const files = window.aiFinder.files as unknown as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const original = files[name];
+      if (!original) throw new Error(`no files.${name}`);
+      const state = window as unknown as { __calls: number };
+      state.__calls = 0;
+      files[name] = (...args: unknown[]) => {
+        state.__calls += 1;
+        if (state.__calls === 1) {
+          return Promise.resolve({ ok: false, error: { code: error, message: error } });
+        }
+        return original.call(files, ...args);
+      };
+    },
+    { name: call, error: code },
+  );
+}
+
+const callCount = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __calls: number }).__calls);
+
+const UNAVAILABLE = '지금은 이 작업을 할 수 없어요. 잠시 뒤 다시 시도해 주세요.';
+
+test.describe('retrying a failed operation', () => {
+  test('renames on 확인 again, then on Enter, with the same name', async ({ page }) => {
+    await failOnce(page, 'rename', 'temporarily-unavailable');
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '이름 변경').click();
+    await nameField(page).fill('GUIDE.md');
+    await page.getByRole('button', { name: '확인' }).click();
+    await expect(nameField(page)).toHaveJSProperty('validationMessage', UNAVAILABLE);
+    expect(await callCount(page)).toBe(1);
+
+    // The same value again goes to the preload call instead of stopping at the form check.
+    await nameField(page).press('Enter');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    expect(await callCount(page)).toBe(2);
+    await expect(row(page, 'GUIDE.md')).toHaveClass(/chosen/);
+  });
+
+  test('renames on a second 확인 click with the same name', async ({ page }) => {
+    await failOnce(page, 'rename', 'temporarily-unavailable');
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '이름 변경').click();
+    await nameField(page).fill('GUIDE.md');
+    const ok = page.getByRole('button', { name: '확인' });
+    await ok.click();
+    await expect(nameField(page)).toHaveJSProperty('validationMessage', UNAVAILABLE);
+    await ok.click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    expect(await callCount(page)).toBe(2);
+    await expect(row(page, 'GUIDE.md')).toHaveCount(1);
+  });
+
+  test('moves on 확인 again with the same folder', async ({ page }) => {
+    await failOnce(page, 'move', 'temporarily-unavailable');
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '이동').click();
+    await folderField(page).selectOption({ label: '홈 / 여행' });
+    const ok = page.getByRole('button', { name: '확인' });
+    await ok.click();
+    await expect(folderField(page)).toHaveJSProperty('validationMessage', UNAVAILABLE);
+    expect(await callCount(page)).toBe(1);
+
+    await ok.click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    expect(await callCount(page)).toBe(2);
+    await expect(row(page, 'CLAUDE.md')).toHaveCount(0);
+  });
+
+  test('shows the same message again when the retry fails the same way', async ({ page }) => {
+    await failCall(page, 'copy', 'access-denied');
+    await page.evaluate(() => {
+      const files = window.aiFinder.files as unknown as Record<string, () => Promise<unknown>>;
+      const failing = files.copy;
+      if (!failing) throw new Error('no files.copy');
+      const state = window as unknown as { __calls: number };
+      state.__calls = 0;
+      files.copy = () => {
+        state.__calls += 1;
+        return failing();
+      };
+    });
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '복사').click();
+    const ok = page.getByRole('button', { name: '확인' });
+    const denied = '이 위치에서 작업할 수 있는 권한이 없어요.';
+    await ok.click();
+    await expect(folderField(page)).toHaveJSProperty('validationMessage', denied);
+    await ok.click();
+    await expect.poll(() => callCount(page)).toBe(2);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(folderField(page)).toHaveJSProperty('validationMessage', denied);
+  });
+});
+
+test.describe('Enter while composing Hangul', () => {
+  /** Sends a keydown of Enter to the name field, as the input method sends it. */
+  const enter = (page: Page, isComposing: boolean) =>
+    nameField(page).evaluate((input, composing) => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          isComposing: composing,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, isComposing);
+
+  test('does not confirm while composing, and confirms after', async ({ page }) => {
+    await rightClick(page, 'AGENTS.md');
+    await menuItem(page, '이름 변경').click();
+    await nameField(page).fill('안내.md');
+
+    await enter(page, true);
+    // Give a submit the chance to close the dialog before checking that it did not.
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(row(page, 'AGENTS.md')).toHaveCount(1);
+
+    // The same event once composition ends confirms, so the event above reached the handler.
+    await enter(page, false);
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(row(page, '안내.md')).toHaveClass(/chosen/);
+  });
+});
+
 test.describe('copy and move dialog', () => {
   test('offers the gathered folders with 홈 first and moves the item', async ({ page }) => {
     await rightClick(page, 'CLAUDE.md');
