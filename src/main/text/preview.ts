@@ -1,11 +1,11 @@
-import { constants } from 'node:fs';
-import { access, open, realpath, stat } from 'node:fs/promises';
+import { open, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute } from 'node:path';
 import type { FilePreview } from '../../shared/files';
 import type { Result } from '../../shared/result';
 import { fail, failFromError, ok } from '../file-ops/errors';
 import { decodeText } from './encoding';
-import { PREVIEW_TEXT_BYTES, PREVIEW_THUMBNAIL_MAX_EDGE } from './limits';
+import { PREVIEW_SIGNATURE_BYTES, PREVIEW_TEXT_BYTES, PREVIEW_THUMBNAIL_MAX_EDGE } from './limits';
+import { hasThumbnailSignature } from './signature';
 
 /**
  * Extensions shown as the start of their text: the files the editor opens.
@@ -60,12 +60,15 @@ export function fitWithin(size: Size, maxEdge: number): Size {
   };
 }
 
-/** Reads at most `PREVIEW_TEXT_BYTES` from the start of the file. */
-async function readStart(path: string): Promise<{ bytes: Uint8Array; cut: boolean }> {
+/** Reads at most `limit` bytes from the start of the file. */
+async function readStart(
+  path: string,
+  limit: number,
+): Promise<{ bytes: Uint8Array; cut: boolean }> {
   const handle = await open(path, 'r');
   try {
     const { size } = await handle.stat();
-    const buffer = Buffer.alloc(PREVIEW_TEXT_BYTES);
+    const buffer = Buffer.alloc(limit);
     let length = 0;
     while (length < buffer.length) {
       const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
@@ -88,8 +91,10 @@ async function readStart(path: string): Promise<{ bytes: Uint8Array; cut: boolea
  *   the order `files.readText` uses. A character cut off at the end is
  *   dropped. Bytes in none of the encodings give `none`.
  * - Images and PDFs (`THUMBNAIL_EXTENSIONS`): the OS thumbnail as a PNG data
- *   URL, longest edge at most `PREVIEW_THUMBNAIL_MAX_EDGE`. When the OS makes
- *   none (a missing HEIC extension on Windows, a damaged file), `none`.
+ *   URL, longest edge at most `PREVIEW_THUMBNAIL_MAX_EDGE`. The first
+ *   `PREVIEW_SIGNATURE_BYTES` are checked first, and a file whose bytes are no
+ *   image or PDF gives `none` without asking the OS. When the OS makes none (a
+ *   missing HEIC extension on Windows), `none`.
  * - Other files, Office documents included, are not opened: `none`.
  */
 export class PreviewFiles {
@@ -106,9 +111,9 @@ export class PreviewFiles {
       const extension = extname(path).slice(1).toLowerCase();
       if (TEXT_EXTENSIONS.has(extension)) return ok(await this.text(real));
       if (THUMBNAIL_EXTENSIONS.has(extension)) {
-        // The OS reports no reason when it makes no thumbnail, so a locked file is checked first.
-        await access(real, constants.R_OK);
-        return ok(await this.thumbnail(real));
+        // Reading the start also reports a locked file, which the OS would give no reason for.
+        const { bytes } = await readStart(real, PREVIEW_SIGNATURE_BYTES);
+        return ok(hasThumbnailSignature(bytes) ? await this.thumbnail(real) : NONE);
       }
       return ok(NONE);
     } catch (error) {
@@ -117,7 +122,7 @@ export class PreviewFiles {
   }
 
   private async text(path: string): Promise<FilePreview> {
-    const { bytes, cut } = await readStart(path);
+    const { bytes, cut } = await readStart(path, PREVIEW_TEXT_BYTES);
     const decoded = decodeText(bytes, { cut });
     return decoded ? { kind: 'text', text: decoded.text } : NONE;
   }

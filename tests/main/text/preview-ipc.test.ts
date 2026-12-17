@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PreviewFiles } from '../../../src/main/text/preview';
 import { registerPreviewHandlers, registerPreviewIpc } from '../../../src/main/text/preview-ipc';
@@ -107,7 +107,9 @@ describe('registerPreviewHandlers', () => {
 describe('registerPreviewIpc', () => {
   it('registers on ipcMain and limits the pixels of a Retina thumbnail to 512', async () => {
     registerPreviewIpc();
-    const path = tree.file('사진.png', 'x');
+    // A real PNG signature, as `files.preview` checks it before asking the OS.
+    const path = tree.path('사진.png');
+    writeFileSync(path, Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
 
     const result = (await electron.handlers.get(IPC.files.preview)?.({}, path)) as Result<unknown>;
 

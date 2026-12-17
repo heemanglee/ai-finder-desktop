@@ -96,3 +96,11 @@ test('a text file comes back as text, and an Office document as none', async () 
   writeFileSync(docx, 'not shown');
   expect(await preview(docx)).toEqual({ kind: 'none' });
 });
+
+test('a damaged PNG comes back as none, not as the OS document icon', async () => {
+  // macOS Quick Look returns a generic "PNG" document icon for this file
+  // instead of failing, so main checks the signature first (AIF-59).
+  const path = join(dir, '손상된 사진.png');
+  writeFileSync(path, 'this is not a picture');
+  expect(await preview(path)).toEqual({ kind: 'none' });
+});

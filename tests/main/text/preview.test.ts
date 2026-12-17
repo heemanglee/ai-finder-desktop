@@ -1,7 +1,11 @@
 import { symlinkSync, writeFileSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PREVIEW_TEXT_BYTES, PREVIEW_THUMBNAIL_MAX_EDGE } from '../../../src/main/text/limits';
+import {
+  PREVIEW_SIGNATURE_BYTES,
+  PREVIEW_TEXT_BYTES,
+  PREVIEW_THUMBNAIL_MAX_EDGE,
+} from '../../../src/main/text/limits';
 import {
   type MakeThumbnail,
   PreviewFiles,
@@ -88,6 +92,20 @@ function bytesFile(name: string, bytes: Uint8Array): string {
   writeFileSync(path, bytes);
   return path;
 }
+
+const ascii = (text: string): number[] => [...Buffer.from(text, 'latin1')];
+
+/** The start of a file of each kind the OS makes a thumbnail of, with a byte after the signature. */
+const SIGNATURES = {
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0],
+  jpeg: [0xff, 0xd8, 0xff, 0xe0, 0],
+  gif: [...ascii('GIF89a'), 0],
+  webp: [...ascii('RIFF'), 0, 0, 0, 0, ...ascii('WEBP'), 0],
+  bmp: [...ascii('BM'), 0],
+  tiff: [0x49, 0x49, 0x2a, 0x00, 0],
+  heic: [0, 0, 0, 0x18, ...ascii('ftypheic'), 0],
+  pdf: [...ascii('%PDF-1.7'), 0x0a],
+};
 
 /** EUC-KR bytes of `가` repeated. */
 function eucKrGa(count: number): number[] {
@@ -180,7 +198,7 @@ describe('files.preview of text files', () => {
 
 describe('files.preview of images and PDFs', () => {
   it('returns a PNG data URL of the OS thumbnail, asking for a 512 px square', async () => {
-    const path = bytesFile('사진.png', Uint8Array.from([1, 2, 3]));
+    const path = bytesFile('사진.png', Uint8Array.from(SIGNATURES.png));
     const previews = service({ width: 400, height: 300 });
 
     expect(imageSize(value(await previews.preview(path)))).toBe('400x300');
@@ -190,27 +208,27 @@ describe('files.preview of images and PDFs', () => {
   });
 
   it('makes thumbnails of every image extension and of PDFs, in any case', async () => {
-    const names = [
-      'a.png',
-      'a.jpg',
-      'a.JPEG',
-      'a.gif',
-      'a.webp',
-      'a.bmp',
-      'a.HEIC',
-      'a.tif',
-      'a.tiff',
-      'a.pdf',
-      'a.PDF',
+    const files: [string, number[]][] = [
+      ['a.png', SIGNATURES.png],
+      ['a.jpg', SIGNATURES.jpeg],
+      ['a.JPEG', SIGNATURES.jpeg],
+      ['a.gif', SIGNATURES.gif],
+      ['a.webp', SIGNATURES.webp],
+      ['a.bmp', SIGNATURES.bmp],
+      ['a.HEIC', SIGNATURES.heic],
+      ['a.tif', SIGNATURES.tiff],
+      ['a.tiff', SIGNATURES.tiff],
+      ['a.pdf', SIGNATURES.pdf],
+      ['a.PDF', SIGNATURES.pdf],
     ];
-    for (const name of names) {
-      const path = bytesFile(name, Uint8Array.from([1]));
+    for (const [name, bytes] of files) {
+      const path = bytesFile(name, Uint8Array.from(bytes));
       expect(value(await service().preview(path)).kind, name).toBe('image');
     }
   });
 
   it('shrinks a thumbnail larger than 512 px, keeping its proportions', async () => {
-    const path = bytesFile('wide.jpg', Uint8Array.from([1]));
+    const path = bytesFile('wide.jpg', Uint8Array.from(SIGNATURES.jpeg));
     expect(imageSize(value(await service({ width: 2048, height: 1536 }).preview(path)))).toBe(
       '512x384',
     );
@@ -220,14 +238,59 @@ describe('files.preview of images and PDFs', () => {
     );
   });
 
-  it('does not read the image itself', async () => {
-    const path = bytesFile('사진.png', Uint8Array.from([1, 2, 3]));
-    value(await service().preview(path));
-    expect(reads.size).toBe(0);
+  it('reads no more than the first 1,024 bytes of a large image to check its signature', async () => {
+    const bytes = new Uint8Array(5 * 1024 * 1024);
+    bytes.set(SIGNATURES.png);
+    const path = bytesFile('큰 사진.png', bytes);
+
+    expect(value(await service().preview(path)).kind).toBe('image');
+    expect(reads.get(await realpathOf(path))).toBe(PREVIEW_SIGNATURE_BYTES);
+  });
+
+  it('returns none for a damaged image without asking the OS for a thumbnail', async () => {
+    const path = tree.file('손상된 사진.png', 'this is not a picture');
+    expect(value(await service().preview(path))).toEqual({ kind: 'none' });
+    expect(thumbnails).toEqual([]);
+  });
+
+  it('returns none for an empty image file without asking the OS', async () => {
+    const path = bytesFile('빈 사진.jpg', new Uint8Array());
+    expect(value(await service().preview(path))).toEqual({ kind: 'none' });
+    expect(thumbnails).toEqual([]);
+  });
+
+  it('makes a thumbnail when the content is another supported kind than the extension says', async () => {
+    const jpegNamedPng = bytesFile('사실은 JPEG.png', Uint8Array.from(SIGNATURES.jpeg));
+    const pdfNamedJpg = bytesFile('사실은 PDF.jpg', Uint8Array.from(SIGNATURES.pdf));
+    expect(value(await service().preview(jpegNamedPng)).kind).toBe('image');
+    expect(value(await service().preview(pdfNamedJpg)).kind).toBe('image');
+    expect(thumbnails).toHaveLength(2);
+  });
+
+  it('checks a file shorter than 1,024 bytes by all of its bytes', async () => {
+    const short = bytesFile('짧은 사진.gif', Uint8Array.from(SIGNATURES.gif));
+    expect(value(await service().preview(short)).kind).toBe('image');
+    expect(reads.get(await realpathOf(short))).toBe(SIGNATURES.gif.length);
+
+    const tooShort = bytesFile('잘린 사진.png', Uint8Array.from(SIGNATURES.png.slice(0, 4)));
+    expect(value(await service().preview(tooShort))).toEqual({ kind: 'none' });
+  });
+
+  it('accepts a PDF header anywhere in the first 1,024 bytes, and not after them', async () => {
+    const header = Uint8Array.from(SIGNATURES.pdf);
+    const near = new Uint8Array(PREVIEW_SIGNATURE_BYTES);
+    near.set(header, PREVIEW_SIGNATURE_BYTES - header.length);
+    const late = new Uint8Array(PREVIEW_SIGNATURE_BYTES + header.length);
+    late.set(header, PREVIEW_SIGNATURE_BYTES);
+
+    expect(value(await service().preview(bytesFile('앞에 쓰레기.pdf', near))).kind).toBe('image');
+    expect(value(await service().preview(bytesFile('늦은 머리말.pdf', late)))).toEqual({
+      kind: 'none',
+    });
   });
 
   it('returns none when the OS makes no thumbnail', async () => {
-    const path = bytesFile('사진.heic', Uint8Array.from([1]));
+    const path = bytesFile('사진.heic', Uint8Array.from(SIGNATURES.heic));
     expect(value(await service(new Error('Failed to get thumbnail')).preview(path))).toEqual({
       kind: 'none',
     });
@@ -290,7 +353,7 @@ describe('files.preview errors', () => {
     'returns access-denied for a text or image file it cannot read',
     async () => {
       const text = tree.file('잠김.txt', 'x');
-      const image = bytesFile('잠김.png', Uint8Array.from([1]));
+      const image = bytesFile('잠김.png', Uint8Array.from(SIGNATURES.png));
       tree.chmod(text, 0o000);
       tree.chmod(image, 0o000);
       expect(errorOf(await service().preview(text)).code).toBe('access-denied');

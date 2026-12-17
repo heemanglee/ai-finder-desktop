@@ -32,3 +32,12 @@ export const PREVIEW_TEXT_BYTES = 4_096;
  * large preview while keeping a photo's PNG data URL around 1 MB or less.
  */
 export const PREVIEW_THUMBNAIL_MAX_EDGE = 512;
+
+/**
+ * How much of an image or PDF `files.preview` reads to check its signature
+ * before asking the OS for a thumbnail, in bytes. It covers every signature in
+ * the preview API contract "축소본을 만들기 전 형식 확인", including a PDF
+ * header anywhere in the first 1,024 bytes, and is less than a text preview
+ * reads.
+ */
+export const PREVIEW_SIGNATURE_BYTES = 1_024;
