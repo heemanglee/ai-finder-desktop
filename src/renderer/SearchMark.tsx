@@ -3,7 +3,7 @@ import type { ItemSearchState, SkipReason } from '../shared/search-scope';
 import { Icon } from './Icon';
 
 /** Wording fixed in the screen contract, "건너뜀 사유 문구". */
-const SKIP_REASONS: Record<SkipReason, string> = {
+export const SKIP_REASONS: Record<SkipReason, string> = {
   'no-text-layer': '스캔한 PDF라 텍스트를 추출할 수 없어요',
   empty: '본문이 비어 있어요',
   'access-denied': '열 수 있는 권한이 없어요',

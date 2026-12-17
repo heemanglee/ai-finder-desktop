@@ -59,13 +59,15 @@ export function createSample(): Sample {
     '2026-12-06',
     'AI Finder is a local file browser designed to help you find documents by describing what you remember, even if you have forgotten the filename or where you saved it. It targets macOS on ARM64 and Windows on x64. The MVP specification is under review, and the repository currently contains the project documentation.',
   );
-  file(
+  const agents = file(
     project,
     'AGENTS.md',
     1,
     '2026-12-06',
     '이 파일이 있는 디렉토리를 프로젝트 작업 루트로 사용한다. 아래 경로는 모두 이 파일을 기준으로 한다.',
   );
+  // Locked by another program: already in the search scope, and skipped as temporarily unavailable when refreshed.
+  agents.locked = true;
   file(project, 'CLAUDE.md', 1, '2026-12-06', '@AGENTS.md');
   const desktop = folder(project, 'desktop');
   file(
@@ -109,6 +111,16 @@ export function createSample(): Sample {
   file(travel, '숙소 주변 맛집.md', 1, '2026-11-28', '애월 해안도로 근처 고기국수 집과 카페 목록.');
   const photos = folder(travel, '사진', '2026-11-28');
   file(photos, '성산일출봉.png', 2048, '2026-11-28');
+  // For the large folder confirmation: 2,399 documents only counted, plus 보관함 안내.md, make 2,400.
+  const archive = tree.addFolder(home, '자료 보관함', day('2026-11-20'));
+  archive.bulk = 2399;
+  file(
+    archive.id,
+    '보관함 안내.md',
+    1,
+    '2026-11-20',
+    '부서별 회의록과 보고서를 연도별로 모아 둔 보관함이다.',
+  );
   const trash = folder(null, '휴지통');
 
   return {

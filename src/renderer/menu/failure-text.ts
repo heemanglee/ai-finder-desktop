@@ -113,3 +113,43 @@ export function noticeFailure(
       return { text: FAILED[operation], refresh: false };
   }
 }
+
+// What the search scope calls show when they fail (MVP spec "검색 대상 반영 화면:
+// 호출 실패와 실패한 작업"). A failed call made no job, so the popover does not open.
+
+/** The search scope calls. "include" is the item menu, the empty area menu, and the panel button. */
+export type SearchScopeCall = 'include' | 'refresh' | 'exclude';
+
+const SCOPE_FAILED: Record<SearchScopeCall, string> = {
+  include: '검색 대상에 포함하지 못했어요.',
+  refresh: '검색 대상을 새로 고치지 못했어요.',
+  exclude: '검색 대상에서 제거하지 못했어요.',
+};
+
+/**
+ * The text of a failed search scope call, and whether to read the list again
+ * once the notice closes. Null `text` shows nothing (`cancelled`). Codes the
+ * table does not list for the call get the `internal` text.
+ */
+export function searchScopeFailure(
+  call: SearchScopeCall,
+  code: ApiErrorCode,
+): { text: string | null; refresh: boolean } {
+  if (code === 'cancelled') return { text: null, refresh: false };
+  if (call === 'include') {
+    switch (code) {
+      case 'not-found':
+        return { text: '항목을 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.', refresh: true };
+      case 'access-denied':
+        return { text: '이 항목을 열 수 있는 권한이 없어요.', refresh: false };
+      case 'temporarily-unavailable':
+        return {
+          text: '지금은 이 항목을 검색 대상에 포함할 수 없어요. 잠시 뒤 다시 시도해 주세요.',
+          refresh: false,
+        };
+      default:
+        break;
+    }
+  }
+  return { text: SCOPE_FAILED[call], refresh: false };
+}

@@ -69,6 +69,7 @@ describe('transferDestinations with the mock preload', () => {
       '홈',
       '홈 / 여행',
       '홈 / 여행 / 사진',
+      '홈 / 자료 보관함',
       '홈 / ai-finder / desktop',
       '홈 / ai-finder / desktop / src',
       '홈 / ai-finder / desktop / src / main',

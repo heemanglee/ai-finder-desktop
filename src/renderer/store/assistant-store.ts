@@ -13,7 +13,7 @@ import {
   type Turn,
 } from '../panel/answer-turn';
 import { useBrowserStore } from './browser-store';
-import { focusItem } from '../views/item-events';
+import { focusItem } from '../views/focus-item';
 import { useViewStore } from './view-store';
 
 /** A file or folder dragged onto the panel. It is searched first. */

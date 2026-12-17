@@ -4,8 +4,7 @@ import type { MenuGroup } from './menu-model';
 import { isSameOrInside } from './menu-model';
 
 // The search scope group of the right-click menus (screen contract "검색 대상
-// 메뉴"). Screen text never says "인덱싱". AIF-35 adds the states that need the
-// running jobs (the disabled "검색 대상에 포함하는 중…") to these two functions.
+// 메뉴"). Screen text never says "인덱싱".
 
 /** What the search scope items do. */
 export interface SearchScopeActions {
@@ -14,6 +13,11 @@ export interface SearchScopeActions {
   exclude: (entry: Pick<FileEntry, 'path' | 'name' | 'kind'>) => void;
   refresh: () => void;
 }
+
+/** The disabled item on an item a job that has not ended will process. */
+export const BUSY_LABEL = '검색 대상에 포함하는 중…';
+/** Its tooltip, as in the prototype's `indexMenu`. */
+export const BUSY_HINT = '진행 상황은 툴바의 검색 대상 반영 상태 버튼에서 볼 수 있어요';
 
 /** The tooltip of the disabled "검색 대상에 포함" on a file whose text is not searched. */
 export const UNSUPPORTED_HINT = 'TXT, Markdown, PDF만 본문을 검색할 수 있어요';
@@ -49,15 +53,17 @@ export function inSearchScope(path: string, included: readonly IncludedItem[]): 
 /**
  * The search scope items of a file or folder: always "검색 대상에 포함", which
  * refreshes an item already in the scope, and "검색 대상에서 제거" for an item in
- * the scope. A file whose text is not searched gets the item disabled with a
- * tooltip. Items in the trash get no group.
+ * the scope. An item a job that has not ended will process gets only the
+ * disabled "검색 대상에 포함하는 중…". A file whose text is not searched gets the
+ * item disabled with a tooltip. Items in the trash get no group.
  */
 export function searchScopeItemGroup(
   entry: Pick<FileEntry, 'path' | 'name' | 'kind'>,
-  scope: { inTrash: boolean; included: readonly IncludedItem[] },
+  scope: { inTrash: boolean; included: readonly IncludedItem[]; busy?: boolean },
   actions: SearchScopeActions,
 ): MenuGroup {
   if (scope.inTrash) return [];
+  if (scope.busy) return [{ label: BUSY_LABEL, action: null, hint: BUSY_HINT, icon: 'sparkle' }];
   if (entry.kind === 'file' && !isSearchableFile(entry.name)) {
     return [{ label: '검색 대상에 포함', action: null, hint: UNSUPPORTED_HINT, icon: 'sparkle' }];
   }

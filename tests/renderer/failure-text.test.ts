@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   dialogFailure,
   noticeFailure,
+  searchScopeFailure,
   type DialogOperation,
   type NoticeOperation,
 } from '../../src/renderer/menu/failure-text';
@@ -100,4 +101,36 @@ describe('noticeFailure', () => {
       expect(noticeFailure(operation, 'cancelled')).toEqual({ text: null, refresh: false });
     },
   );
+});
+
+// The call failure table of the MVP spec "검색 대상 반영 화면: 호출 실패와 실패한 작업" (AIF-35).
+describe('searchScopeFailure', () => {
+  const none = { text: null, refresh: false };
+  const say = (text: string, refresh = false) => ({ text, refresh });
+  const table: ['include' | 'refresh' | 'exclude', ApiErrorCode, unknown][] = [
+    ['include', 'not-found', say('항목을 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.', true)],
+    ['include', 'access-denied', say('이 항목을 열 수 있는 권한이 없어요.')],
+    [
+      'include',
+      'temporarily-unavailable',
+      say('지금은 이 항목을 검색 대상에 포함할 수 없어요. 잠시 뒤 다시 시도해 주세요.'),
+    ],
+    ['include', 'internal', say('검색 대상에 포함하지 못했어요.')],
+    ['include', 'invalid-input', say('검색 대상에 포함하지 못했어요.')],
+    ['include', 'cancelled', none],
+    ['refresh', 'internal', say('검색 대상을 새로 고치지 못했어요.')],
+    ['refresh', 'invalid-input', say('검색 대상을 새로 고치지 못했어요.')],
+    ['refresh', 'cancelled', none],
+    ['exclude', 'internal', say('검색 대상에서 제거하지 못했어요.')],
+    ['exclude', 'invalid-input', say('검색 대상에서 제거하지 못했어요.')],
+    ['exclude', 'cancelled', none],
+    // Codes the table does not list for a call get its internal text.
+    ['refresh', 'not-found', say('검색 대상을 새로 고치지 못했어요.')],
+    ['exclude', 'access-denied', say('검색 대상에서 제거하지 못했어요.')],
+    ['include', 'model-not-installed', say('검색 대상에 포함하지 못했어요.')],
+  ];
+
+  it.each(table)('%s fails with %s', (call, code, expected) => {
+    expect(searchScopeFailure(call, code)).toEqual(expected);
+  });
 });

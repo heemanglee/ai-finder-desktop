@@ -1,13 +1,14 @@
 import type { FileEntry } from '../../shared/files';
 import type { ApiError, Result } from '../../shared/result';
-import type { IncludedItem } from '../../shared/search-scope';
 import { aiFinder } from '../api';
 import { pathSteps } from '../format';
 import { useBrowserStore } from '../store/browser-store';
 import { useMenuStore } from '../store/menu-store';
+import { useSearchScopeStore } from '../store/search-scope-store';
 import { useUiStore } from '../store/ui-store';
 import { useViewStore } from '../store/view-store';
 import { focusItem } from '../views/focus-item';
+import { isLive, jobCovers } from '../search-scope/jobs';
 import {
   dialogFailure,
   noticeFailure,
@@ -64,12 +65,6 @@ async function showChanges(folders: (string | null)[], select?: string): Promise
     useViewStore.getState().select(select);
     focusItem(select);
   }
-}
-
-/** Reads the open folder again, for the ✦ marks after a search scope change. */
-async function showCurrentFolder(): Promise<void> {
-  const current = useBrowserStore.getState().view?.folder.path;
-  if (current !== undefined) await showChanges([current]);
 }
 
 /** Shows a failure notice with 닫기, titled with the menu item's name. */
@@ -181,32 +176,33 @@ async function openWithDefaultApp(entry: FileEntry): Promise<void> {
   if (!result.ok) noticeFailed('openWithDefaultApp', result.error, parentOf(entry.path));
 }
 
-const searchScopeActions: SearchScopeActions = {
-  include: (path) => {
-    void settle(() => aiFinder().searchScope.include(path)).then(showCurrentFolder);
-  },
-  exclude: (entry) => {
-    const text = `‘${entry.name}’${entry.kind === 'folder' ? '과 하위 항목의' : '의'} 본문을 더 이상 답변 근거로 쓰지 않아요. 파일 자체는 지우지 않아요.`;
-    useMenuStore.getState().showDialog({
-      kind: 'confirm',
-      title: '검색 대상에서 제거',
-      text,
-      submit: async () => {
-        await settle(() => aiFinder().searchScope.exclude(entry.path));
-        await showCurrentFolder();
-        return null;
-      },
-    });
-  },
-  refresh: () => {
-    void settle(() => aiFinder().searchScope.refresh()).then(showCurrentFolder);
-  },
-};
+/**
+ * The search scope items of the menus. A request from a menu opens the popover
+ * (screen contract "반영 상태 표시"), and a failed call shows a notice titled
+ * with the menu item's name instead.
+ */
+function searchScopeActions(includeTitle: string): SearchScopeActions {
+  const scope = useSearchScopeStore.getState();
+  return {
+    include: (path) => void scope.include(path, { title: includeTitle, reveal: true }),
+    exclude: (entry) => {
+      scope.confirmExclude(entry);
+    },
+    refresh: () => void scope.refresh(),
+  };
+}
 
-/** The included items, for the menu to tell whether a path is in the search scope. */
-async function includedItems(): Promise<IncludedItem[]> {
-  const result = await settle(() => aiFinder().searchScope.includedItems());
-  return result.ok ? result.value : [];
+/** The included items and the jobs, read again for the menu. */
+async function searchScope() {
+  const api = aiFinder().searchScope;
+  const [included, jobs] = await Promise.all([
+    settle(() => api.includedItems()),
+    settle(() => api.jobs()),
+  ]);
+  return {
+    included: included.ok ? included.value : useSearchScopeStore.getState().included,
+    jobs: jobs.ok ? jobs.value : useSearchScopeStore.getState().jobs,
+  };
 }
 
 /**
@@ -216,8 +212,9 @@ async function includedItems(): Promise<IncludedItem[]> {
 export async function openItemMenu(entry: FileEntry, x: number, y: number): Promise<void> {
   useViewStore.getState().select(entry.path);
   focusItem(entry.path);
-  const included = await includedItems();
+  const { included, jobs } = await searchScope();
   const inTrash = isInTrash(entry.path, useBrowserStore.getState().places);
+  const busy = jobs.some((job) => isLive(job) && jobCovers(job, entry.path, included));
   const groups = itemMenu(
     entry,
     inTrash,
@@ -244,7 +241,11 @@ export async function openItemMenu(entry: FileEntry, x: number, y: number): Prom
         void moveToTrash(entry);
       },
     },
-    searchScopeItemGroup(entry, { inTrash, included }, searchScopeActions),
+    searchScopeItemGroup(
+      entry,
+      { inTrash, included, busy },
+      searchScopeActions('검색 대상에 포함'),
+    ),
   );
   useMenuStore.getState().showMenu({ x, y, groups });
 }
@@ -255,7 +256,7 @@ export async function openAreaMenu(x: number, y: number): Promise<void> {
   const folder = browser.view?.folder.path;
   if (folder === undefined) return;
   useViewStore.getState().clearSelection();
-  const included = await includedItems();
+  const { included } = await searchScope();
   const inTrash = isInTrash(folder, browser.places);
   const groups = areaMenu(
     {
@@ -263,7 +264,11 @@ export async function openAreaMenu(x: number, y: number): Promise<void> {
         newFolderDialog(folder);
       },
     },
-    searchScopeAreaGroup(folder, { inTrash, included }, searchScopeActions),
+    searchScopeAreaGroup(
+      folder,
+      { inTrash, included },
+      searchScopeActions('이 폴더를 검색 대상에 포함'),
+    ),
   );
   useMenuStore.getState().showMenu({ x, y, groups });
 }

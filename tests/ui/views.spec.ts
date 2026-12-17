@@ -276,8 +276,8 @@ test('keeps the mark slot next to every name in all four views', async ({ page }
   await expect(view(page).locator('.tile .caption .mark-slot')).toHaveCount(5);
 
   await viewMode(page, '계층 보기').click();
-  // 홈 holds ai-finder and 여행, and ai-finder holds five items.
-  await expect(view(page).locator('.column-item .label .mark-slot')).toHaveCount(7);
+  // 홈 holds ai-finder, 여행, and 자료 보관함, and ai-finder holds five items.
+  await expect(view(page).locator('.column-item .label .mark-slot')).toHaveCount(8);
 
   await viewMode(page, '갤러리 보기').click();
   await expect(view(page).locator('.stage .preview-name .mark-slot')).toHaveCount(1);
