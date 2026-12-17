@@ -5,12 +5,12 @@ import { isAbsolute } from 'node:path';
 import type { FileEntry, FileId, TextFile } from '../../shared/files';
 import type { Result } from '../../shared/result';
 import { fail, failFromError, ok } from '../file-ops/errors';
-import { readEntry } from '../file-ops/file-entry';
+import { fileIdOf, readEntry } from '../file-ops/file-entry';
 import { SaveRefused, type SaveSteps, defaultSaveSteps, replaceContents } from './atomic-write';
 import { type TextFormat, decodeText, encodeText } from './encoding';
 import { MAX_EDITOR_FILE_BYTES } from './limits';
 
-/** A file saved by the editor. M3 forwards it to the indexing worker. */
+/** A file saved by the editor. `registerTextIpc` forwards it to the search scope. */
 export interface TextSaved {
   /** The file after the save. */
   entry: FileEntry;
@@ -20,6 +20,12 @@ export interface TextSaved {
    * document to the new id instead of treating it as a delete and an add.
    */
   previousId: FileId;
+  /**
+   * Set when `entry.path` is a symbolic link. The save writes to the file the
+   * link points to, so that file gets the new FileId while the link keeps its
+   * own; the index holds the file, not the link.
+   */
+  target?: { previousId: FileId; id: FileId };
 }
 
 export interface TextFilesOptions {
@@ -202,7 +208,13 @@ export class TextFiles {
         size: Number(after.size),
         modifiedAt: iso(after),
       };
-      for (const listener of this.listeners) listener({ entry, previousId });
+      // `before` and `after` are the stats of the file the path resolves to.
+      const targetBefore = fileIdOf(before);
+      const saved: TextSaved =
+        targetBefore === previousId
+          ? { entry, previousId }
+          : { entry, previousId, target: { previousId: targetBefore, id: fileIdOf(after) } };
+      for (const listener of this.listeners) listener(saved);
       return ok(entry);
     } catch (error) {
       if (error instanceof SaveRefused) return fail(error.code, error.message, path);

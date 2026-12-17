@@ -16,9 +16,9 @@ export function setScopeUpdateHandler(next: Handler | undefined): void {
 /**
  * Asks the search scope to follow a change the app made to files (AIF-34).
  * File operations call it through `FileOps.onChange`, and an editor save calls
- * it with `{ type: 'changed', paths: [path] }` after writing the file. It
- * returns at once; the worker queues a job only when the change touches the
- * search scope.
+ * it with `{ type: 'changed', paths: [path], idChanges }` after writing the
+ * file (`registerTextIpc`). It returns at once; the worker records the id
+ * changes and queues a job only when the change touches the search scope.
  */
 export function requestScopeUpdate(change: FileChange): void {
   handler?.(change);
