@@ -40,7 +40,8 @@ function setup() {
   return { ask, sent, searched, destroy: () => (destroyed = true) };
 }
 
-const root = process.platform === 'win32' ? 'C:\\사용자\\문서' : '/Users/me/문서';
+/** A folder that exists, as `ask` opens it before it starts. */
+const root = tmpdir();
 
 async function until(check: () => boolean): Promise<void> {
   for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 5));

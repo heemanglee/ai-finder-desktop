@@ -14,24 +14,23 @@ export class ConversationFolders {
   private readonly rootPaths = new Map<string, string>();
 
   /**
-   * The conversation a question belongs to and the folder it searches. A new
-   * conversation fixes `rootPath`. An unknown `conversationId` is `not-found`.
+   * The folder fixed when the conversation began. An unknown `conversationId`
+   * is `not-found`, without a path.
    */
-  begin(
-    conversationId: string | undefined,
-    rootPath: string,
-  ): Result<{ conversationId: string; rootPath: string }> {
-    if (conversationId === undefined) {
-      const id = randomUUID();
-      this.rootPaths.set(id, rootPath);
-      return { ok: true, value: { conversationId: id, rootPath } };
-    }
+  rootPathOf(conversationId: string): Result<string> {
     const fixed = this.rootPaths.get(conversationId);
     if (fixed === undefined)
       return {
         ok: false,
         error: { code: 'not-found', message: `No conversation ${conversationId}.` },
       };
-    return { ok: true, value: { conversationId, rootPath: fixed } };
+    return { ok: true, value: fixed };
+  }
+
+  /** Begins a conversation that searches `rootPath`, and returns its id. */
+  start(rootPath: string): string {
+    const id = randomUUID();
+    this.rootPaths.set(id, rootPath);
+    return id;
   }
 }

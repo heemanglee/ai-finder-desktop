@@ -47,8 +47,10 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
     new Set(options.temporarilyUnavailable),
   );
   const files = new MockFiles(tree, scope, sample.trashId);
-  const assistant = new MockAssistant(tree, scope, sample.trashId, options.stageMs ?? 240);
   const models = createModels(options.models ?? 'ready');
+  const assistant = new MockAssistant(tree, scope, sample.trashId, options.stageMs ?? 240, () =>
+    models.ready(),
+  );
 
   const folderAt = <T>(path: string, read: (folder: MockNode) => T): Result<T> => {
     const folder = tree.find(path);
@@ -106,12 +108,7 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
       onEvent: (listener) => scope.onEvent(listener),
     },
     assistant: {
-      ask: (request) =>
-        resolve(
-          models.ready()
-            ? assistant.ask(request)
-            : fail('model-not-installed', 'The models are not installed.'),
-        ),
+      ask: (request) => resolve(assistant.ask(request)),
       onEvent: (listener) => assistant.onEvent(listener),
       suggestedQuestions: (folderPath) =>
         resolve(folderAt(folderPath, (folder) => assistant.suggestedQuestions(folder))),

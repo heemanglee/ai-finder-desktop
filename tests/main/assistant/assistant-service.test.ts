@@ -1,14 +1,17 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
+import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnswerGenerator } from '../../../src/main/assistant/answer-generator';
 import { NOTHING_FOUND_ANSWER } from '../../../src/main/assistant/answer-prompt';
 import { AssistantService } from '../../../src/main/assistant/assistant-service';
+import { ConversationFolders } from '../../../src/main/assistant/conversations';
 import type { AnswerEvent, AskRequest, Source } from '../../../src/shared/assistant';
 import type { Result } from '../../../src/shared/result';
 import type { AnswerPrompt } from '../../../src/workers/indexing/protocol';
 import { searchBodies } from '../../../src/workers/indexing/question-search';
 import { QuestionIndex } from '../../workers/indexing/question-helpers';
+import { allowListing, denyListing, permissionsApply } from '../files/helpers';
 
 const QUESTION = '제주 숙소 체크인은 몇 시야?';
 
@@ -217,8 +220,15 @@ describe('AssistantService.ask', () => {
     ]);
   });
 
-  it('sends failed without match when the folder cannot be read', async () => {
-    const { started, events } = await ask({ rootPath: index.path('없는 폴더') });
+  it('sends failed without match when the scope cannot be read after the paths were checked', async () => {
+    service = new AssistantService({
+      modelsInstalled: () => Promise.resolve(true),
+      searchBodies: () => Promise.reject(new Error('Not reached.')),
+      answers,
+      collectCandidates: () => Promise.reject(new Error('EIO: the drive went away')),
+    });
+
+    const { started, events } = await ask();
 
     expect(started.ok).toBe(true);
     expect(events.map((e) => e.type)).toEqual(['stage', 'failed']);
@@ -343,5 +353,157 @@ describe('AssistantService.ask', () => {
   it('fails with not-found for a conversation it does not know', async () => {
     const { started } = await ask({ conversationId: 'no-such-conversation' });
     expect(started).toMatchObject({ ok: false, error: { code: 'not-found' } });
+  });
+
+  describe('checks the folder and attached items before the question is saved', () => {
+    let conversations: ConversationFolders;
+    let started: MockInstance<ConversationFolders['start']>;
+
+    beforeEach(() => {
+      conversations = new ConversationFolders();
+      started = vi.spyOn(conversations, 'start');
+      service = new AssistantService({
+        modelsInstalled: () => Promise.resolve(installed),
+        searchBodies: () => Promise.reject(new Error('Not reached.')),
+        answers,
+        conversations,
+      });
+    });
+
+    /** Asks and waits a little, so any event the service sends would arrive. */
+    async function askAndWait(request: Partial<AskRequest>) {
+      const events: AnswerEvent[] = [];
+      const result = await service.ask(
+        { rootPath: index.root, attachedPaths: [], question: QUESTION, ...request },
+        (event) => events.push(event),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { result, events };
+    }
+
+    function expectNothingStarted(events: AnswerEvent[]) {
+      expect(events).toEqual([]);
+      expect(answers.prepareCalls).toBe(0);
+      expect(started).not.toHaveBeenCalled();
+    }
+
+    it('fails with not-found and the folder when the folder is gone', async () => {
+      const gone = index.path('없는 폴더');
+
+      const { result, events } = await askAndWait({ rootPath: gone });
+
+      expect(result).toMatchObject({ ok: false, error: { code: 'not-found', path: gone } });
+      expectNothingStarted(events);
+    });
+
+    it('fails with not-found and the attached path when an attached item is gone', async () => {
+      index.write('여행/메모.md', '바다');
+      const kept = index.path('여행');
+      const gone = index.path('첨부/없는 파일.md');
+
+      const { result, events } = await askAndWait({ attachedPaths: [kept, gone] });
+
+      expect(result).toMatchObject({ ok: false, error: { code: 'not-found', path: gone } });
+      expectNothingStarted(events);
+    });
+
+    it('fails with access-denied and the folder when the OS refuses to list it', async (context) => {
+      const denied = index.path('막힌 폴더');
+      mkdirSync(denied);
+      if (!(await denyListing(denied))) {
+        await allowListing(denied);
+        context.skip('This process can still list a denied folder.');
+      }
+      try {
+        const { result, events } = await askAndWait({ rootPath: denied });
+
+        expect(result).toMatchObject({ ok: false, error: { code: 'access-denied', path: denied } });
+        expectNothingStarted(events);
+      } finally {
+        await allowListing(denied);
+      }
+    });
+
+    it('fails with access-denied and the attached path for an attached folder the OS refuses to list', async (context) => {
+      const denied = index.path('막힌 첨부');
+      mkdirSync(denied);
+      if (!(await denyListing(denied))) {
+        await allowListing(denied);
+        context.skip('This process can still list a denied folder.');
+      }
+      try {
+        const { result, events } = await askAndWait({ attachedPaths: [denied] });
+
+        expect(result).toMatchObject({ ok: false, error: { code: 'access-denied', path: denied } });
+        expectNothingStarted(events);
+      } finally {
+        await allowListing(denied);
+      }
+    });
+
+    it.skipIf(process.platform === 'win32' || !permissionsApply)(
+      'fails with access-denied and the attached path for an attached file it cannot read',
+      async () => {
+        const denied = index.write('비밀.md', '제주 숙소');
+        await chmod(denied, 0o000);
+        try {
+          const { result, events } = await askAndWait({ attachedPaths: [denied] });
+
+          expect(result).toMatchObject({
+            ok: false,
+            error: { code: 'access-denied', path: denied },
+          });
+          expectNothingStarted(events);
+        } finally {
+          await chmod(denied, 0o644);
+        }
+      },
+    );
+
+    it('checks the folder fixed by the first question, and leaves the conversation as it was', async () => {
+      const travel = index.path('여행');
+      mkdirSync(travel);
+      const first = await askAndWait({ rootPath: travel });
+      if (!first.result.ok) throw new Error('The first question failed.');
+      const { conversationId } = first.result.value;
+      rmSync(travel, { recursive: true });
+      started.mockClear();
+      answers.prepareCalls = 0;
+
+      // Asked from a folder that exists, but the conversation searches the one that is gone.
+      const { result, events } = await askAndWait({ conversationId, rootPath: index.root });
+
+      expect(result).toMatchObject({ ok: false, error: { code: 'not-found', path: travel } });
+      expectNothingStarted(events);
+      expect(conversations.rootPathOf(conversationId)).toEqual({ ok: true, value: travel });
+    });
+
+    it('checks the conversation, then the models, then the folder, then the attached items in order', async () => {
+      installed = false;
+      const gone = index.path('없는 폴더');
+
+      expect(
+        (await askAndWait({ conversationId: 'no-such-conversation', rootPath: gone })).result,
+      ).toEqual({
+        ok: false,
+        error: { code: 'not-found', message: 'No conversation no-such-conversation.' },
+      });
+      expect((await askAndWait({ rootPath: gone })).result).toMatchObject({
+        ok: false,
+        error: { code: 'model-not-installed' },
+      });
+      installed = true;
+      const goneFirst = index.path('첫째.md');
+      const goneSecond = index.path('둘째.md');
+      expect(
+        (await askAndWait({ rootPath: gone, attachedPaths: [goneFirst] })).result,
+      ).toMatchObject({ ok: false, error: { path: gone } });
+      expect((await askAndWait({ attachedPaths: [goneFirst, goneSecond] })).result).toMatchObject({
+        ok: false,
+        error: { path: goneFirst },
+      });
+      expect(answers.prepareCalls).toBe(0);
+      expect(started).not.toHaveBeenCalled();
+    });
   });
 });

@@ -4,6 +4,7 @@ import { questionTerms } from '../../shared/question-terms';
 import type { Result } from '../../shared/result';
 import type { BodySearchRequest, BodySearchResult } from '../../workers/indexing/protocol';
 import type { AnswerGenerator } from './answer-generator';
+import { checkAskPaths } from './ask-paths';
 import { NOTHING_FOUND_ANSWER, answerPrompt } from './answer-prompt';
 import { type Candidate, collectCandidates } from './candidates';
 import { ConversationFolders } from './conversations';
@@ -30,7 +31,8 @@ function messageOf(error: unknown): string {
  * order (preload API, "답변 진행 개수"):
  *
  * 1. `stage: 'scope'`, then the files whose names are compared are listed.
- *    A failure here sends `failed` without `match`.
+ *    A failure here, after `ask` checked the paths, sends `failed` without
+ *    `match`.
  * 2. `stage: 'match'` with their count, then names are compared in main and
  *    document text is searched in the indexing worker (keyword and vector).
  * 3. `stage: 'answer'`, the `sources`, the answer a sentence at a time as
@@ -51,16 +53,31 @@ export class AssistantService {
       deps.collectCandidates ?? ((root, attached) => collectCandidates(root, attached));
   }
 
-  /** Starts answering a validated request. Events go to `emit` after this resolves. */
+  /**
+   * Starts answering a validated request. Events go to `emit` after this resolves.
+   *
+   * Before anything is saved or loaded, it checks, in this order (preload API,
+   * "정책 2"): that a follow-up's conversation exists, that the models are
+   * installed, and that the conversation's folder and the attached items can
+   * be opened. The first failure is returned, with no event, no saved
+   * question, and no model loading.
+   */
   async ask(request: AskRequest, emit: (event: AnswerEvent) => void): Promise<Result<AskStarted>> {
+    let rootPath = request.rootPath;
+    if (request.conversationId !== undefined) {
+      const fixed = this.conversations.rootPathOf(request.conversationId);
+      if (!fixed.ok) return fixed;
+      rootPath = fixed.value;
+    }
     if (!(await this.deps.modelsInstalled()))
       return {
         ok: false,
         error: { code: 'model-not-installed', message: 'The search models are not installed.' },
       };
-    const begun = this.conversations.begin(request.conversationId, request.rootPath);
-    if (!begun.ok) return begun;
-    const { conversationId, rootPath } = begun.value;
+    const checked = await checkAskPaths(rootPath, request.attachedPaths);
+    if (!checked.ok) return checked;
+
+    const conversationId = request.conversationId ?? this.conversations.start(rootPath);
     const requestId = randomUUID();
     const ready = this.deps.answers.prepare().catch((error: unknown): Result<null> => ({
       ok: false,
