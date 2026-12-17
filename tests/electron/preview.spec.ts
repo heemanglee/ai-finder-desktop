@@ -104,3 +104,14 @@ test('a damaged PNG comes back as none, not as the OS document icon', async () =
   writeFileSync(path, 'this is not a picture');
   expect(await preview(path)).toEqual({ kind: 'none' });
 });
+
+test('a JPEG named .png comes back as none, not as the OS document icon', async () => {
+  // macOS Quick Look reads the file by its extension and returns the generic
+  // "PNG" document icon, so main asks the OS only when the signature is the
+  // kind the extension names (AIF-59).
+  const jpeg = await writeImage('사실은 JPEG.jpg', 300, 200);
+  const path = join(dir, '사실은 JPEG.png');
+  copyFileSync(jpeg, path);
+  expect((await preview(jpeg)).kind).toBe('image');
+  expect(await preview(path)).toEqual({ kind: 'none' });
+});

@@ -207,16 +207,24 @@ describe('files.preview of images and PDFs', () => {
     ]);
   });
 
-  it('makes thumbnails of every image extension and of PDFs, in any case', async () => {
+  it('makes thumbnails when the signature is the kind of the extension, in any case', async () => {
     const files: [string, number[]][] = [
       ['a.png', SIGNATURES.png],
+      ['a.PNG', SIGNATURES.png],
       ['a.jpg', SIGNATURES.jpeg],
+      ['a.Jpg', SIGNATURES.jpeg],
+      ['a.jpeg', SIGNATURES.jpeg],
       ['a.JPEG', SIGNATURES.jpeg],
       ['a.gif', SIGNATURES.gif],
+      ['a.GIF', SIGNATURES.gif],
       ['a.webp', SIGNATURES.webp],
+      ['a.WebP', SIGNATURES.webp],
       ['a.bmp', SIGNATURES.bmp],
+      ['a.BMP', SIGNATURES.bmp],
+      ['a.heic', SIGNATURES.heic],
       ['a.HEIC', SIGNATURES.heic],
       ['a.tif', SIGNATURES.tiff],
+      ['a.TIF', SIGNATURES.tiff],
       ['a.tiff', SIGNATURES.tiff],
       ['a.pdf', SIGNATURES.pdf],
       ['a.PDF', SIGNATURES.pdf],
@@ -259,12 +267,27 @@ describe('files.preview of images and PDFs', () => {
     expect(thumbnails).toEqual([]);
   });
 
-  it('makes a thumbnail when the content is another supported kind than the extension says', async () => {
-    const jpegNamedPng = bytesFile('사실은 JPEG.png', Uint8Array.from(SIGNATURES.jpeg));
-    const pdfNamedJpg = bytesFile('사실은 PDF.jpg', Uint8Array.from(SIGNATURES.pdf));
-    expect(value(await service().preview(jpegNamedPng)).kind).toBe('image');
-    expect(value(await service().preview(pdfNamedJpg)).kind).toBe('image');
-    expect(thumbnails).toHaveLength(2);
+  it('returns none without asking the OS when the content is another kind than the extension says', async () => {
+    // macOS Quick Look returns a generic document icon for these (AIF-59).
+    const files: [string, number[]][] = [
+      ['사실은 JPEG.png', SIGNATURES.jpeg],
+      ['사실은 PNG.jpg', SIGNATURES.png],
+      ['사실은 PDF.jpg', SIGNATURES.pdf],
+      ['사실은 PNG.PDF', SIGNATURES.png],
+      ['사실은 GIF.webp', SIGNATURES.gif],
+      ['사실은 HEIC.tiff', SIGNATURES.heic],
+    ];
+    for (const [name, bytes] of files) {
+      const path = bytesFile(name, Uint8Array.from(bytes));
+      expect(value(await service().preview(path)), name).toEqual({ kind: 'none' });
+    }
+    expect(thumbnails).toEqual([]);
+  });
+
+  it('returns none for a .heif file, which is not a thumbnail extension', async () => {
+    const path = bytesFile('사진.heif', Uint8Array.from(SIGNATURES.heic));
+    expect(value(await service().preview(path))).toEqual({ kind: 'none' });
+    expect(thumbnails).toEqual([]);
   });
 
   it('checks a file shorter than 1,024 bytes by all of its bytes', async () => {

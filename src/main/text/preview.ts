@@ -92,9 +92,10 @@ async function readStart(
  *   dropped. Bytes in none of the encodings give `none`.
  * - Images and PDFs (`THUMBNAIL_EXTENSIONS`): the OS thumbnail as a PNG data
  *   URL, longest edge at most `PREVIEW_THUMBNAIL_MAX_EDGE`. The first
- *   `PREVIEW_SIGNATURE_BYTES` are checked first, and a file whose bytes are no
- *   image or PDF gives `none` without asking the OS. When the OS makes none (a
- *   missing HEIC extension on Windows), `none`.
+ *   `PREVIEW_SIGNATURE_BYTES` are checked first, and a file whose bytes are not
+ *   the kind its extension names (damaged, or a JPEG named `.png`) gives
+ *   `none` without asking the OS. When the OS makes none (a missing HEIC
+ *   extension on Windows), `none`.
  * - Other files, Office documents included, are not opened: `none`.
  */
 export class PreviewFiles {
@@ -113,7 +114,7 @@ export class PreviewFiles {
       if (THUMBNAIL_EXTENSIONS.has(extension)) {
         // Reading the start also reports a locked file, which the OS would give no reason for.
         const { bytes } = await readStart(real, PREVIEW_SIGNATURE_BYTES);
-        return ok(hasThumbnailSignature(bytes) ? await this.thumbnail(real) : NONE);
+        return ok(hasThumbnailSignature(extension, bytes) ? await this.thumbnail(real) : NONE);
       }
       return ok(NONE);
     } catch (error) {
