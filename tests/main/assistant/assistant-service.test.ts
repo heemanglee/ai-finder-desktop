@@ -19,6 +19,15 @@ const QUESTION = '제주 숙소 체크인은 몇 시야?';
 class ScriptedAnswers implements AnswerGenerator {
   prompts: AnswerPrompt[] = [];
   failWith: Result<string> | undefined;
+  /** How many times loading was started. */
+  prepareCalls = 0;
+  /** What `prepare` resolves with. Tests that hold the load replace it with a pending promise. */
+  loaded: Promise<Result<null>> = Promise.resolve({ ok: true, value: null });
+
+  prepare(): Promise<Result<null>> {
+    this.prepareCalls += 1;
+    return this.loaded;
+  }
 
   async write(prompt: AnswerPrompt, onText: (text: string) => void): Promise<Result<string>> {
     this.prompts.push(prompt);
@@ -226,11 +235,89 @@ describe('AssistantService.ask', () => {
     expect(events.map((e) => e.type).slice(-2)).toEqual(['sources', 'failed']);
   });
 
+  it('starts loading the answer model when the question is accepted, before any stage', async () => {
+    index.write('여행/제주 숙소.md', '제주 숙소 체크인은 오후 3시.');
+    await index.include(index.root);
+    const events: AnswerEvent[] = [];
+
+    const started = await service.ask(
+      { rootPath: index.root, attachedPaths: [], question: QUESTION },
+      (event) => events.push(event),
+    );
+
+    expect(started.ok).toBe(true);
+    expect(answers.prepareCalls).toBe(1);
+    expect(events).toEqual([]);
+  });
+
+  it('sends the sources without waiting for the answer model, and answers once it is loaded', async () => {
+    const booking = index.write('여행/제주 숙소.md', '제주 숙소 체크인은 오후 3시.');
+    await index.include(index.root);
+    let finishLoading: (result: Result<null>) => void = () => undefined;
+    answers.loaded = new Promise((resolve) => {
+      finishLoading = resolve;
+    });
+    const events: AnswerEvent[] = [];
+    let sourcesSent: () => void = () => undefined;
+    const sent = new Promise<void>((resolve) => {
+      sourcesSent = resolve;
+    });
+    let finish: () => void = () => undefined;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+
+    await service.ask({ rootPath: index.root, attachedPaths: [], question: QUESTION }, (event) => {
+      events.push(event);
+      if (event.type === 'sources') sourcesSent();
+      if (event.type === 'done' || event.type === 'failed') finish();
+    });
+    await sent;
+    // Give the service a chance to go past the sources, which it must not do.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(events.find((e) => e.type === 'sources')?.sources.map((s) => s.path)).toEqual([booking]);
+    expect(events.at(-1)?.type).toBe('sources');
+    expect(answers.prompts).toEqual([]);
+
+    finishLoading({ ok: true, value: null });
+    await finished;
+    expect(events.at(-1)?.type).toBe('done');
+    expect(answers.prompts).toHaveLength(1);
+  });
+
+  it('sends failed after the sources, without writing, when the answer model cannot be loaded', async () => {
+    index.write('여행/제주 숙소.md', '제주 숙소 체크인은 오후 3시.');
+    await index.include(index.root);
+    answers.loaded = Promise.resolve({
+      ok: false,
+      error: { code: 'model-not-installed', message: 'gone' },
+    });
+
+    const { events } = await ask();
+
+    expect(events.map((e) => e.type).slice(-2)).toEqual(['sources', 'failed']);
+    expect(events.at(-1)).toMatchObject({ message: 'model-not-installed: gone' });
+    expect(answers.prompts).toEqual([]);
+  });
+
+  it('says nothing was found without waiting for the answer model to load', async () => {
+    index.write('업무/예산 회의.md', '다음 분기 예산 회의에서 비용을 검토했다.');
+    await index.include(index.root);
+    // A load that never finishes.
+    answers.loaded = new Promise(() => undefined);
+
+    const { answer } = await ask();
+
+    expect(answer).toBe(NOTHING_FOUND_ANSWER);
+  });
+
   it('fails with model-not-installed before starting when a model is missing', async () => {
     installed = false;
     const { started, events } = await ask();
     expect(started).toMatchObject({ ok: false, error: { code: 'model-not-installed' } });
     expect(events).toEqual([]);
+    expect(answers.prepareCalls).toBe(0);
   });
 
   it('searches the folder fixed by the first question when the conversation goes on', async () => {

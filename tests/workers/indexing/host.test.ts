@@ -79,6 +79,13 @@ class GatedEmbedder implements Embedder {
 /** Writes a fixed answer in two pieces, or fails as a missing model when `missing` is set. */
 class FakeAnswerModel implements AnswerModel {
   missing = false;
+  prepared = 0;
+
+  prepare(): Promise<void> {
+    this.prepared += 1;
+    if (this.missing) return Promise.reject(new ModelNotInstalledError('/models/answer.gguf'));
+    return Promise.resolve();
+  }
 
   write(_prompt: unknown, onText: (text: string) => void): Promise<string> {
     if (this.missing) return Promise.reject(new ModelNotInstalledError('/models/answer.gguf'));
@@ -170,6 +177,20 @@ describe('the indexing worker host', () => {
     const result = await main.call({ method: 'answer', prompt: { system: '', user: '' } });
 
     expect(result).toMatchObject({ ok: false, error: { code: 'model-not-installed' } });
+  });
+
+  it('loads the answer model on prepareAnswer, and reports a missing one', async () => {
+    harness = new Harness();
+    start();
+
+    expect(await main.call({ method: 'prepareAnswer' })).toEqual({ ok: true, value: null });
+    expect(answerModel.prepared).toBe(1);
+
+    answerModel.missing = true;
+    expect(await main.call({ method: 'prepareAnswer' })).toMatchObject({
+      ok: false,
+      error: { code: 'model-not-installed' },
+    });
   });
 
   it('answers an include with the queued job and forwards the job events', async () => {

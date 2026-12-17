@@ -130,6 +130,9 @@ async function call(context: CallContext, request: WorkerCall): Promise<Result<u
         return { ok: true, value: engine.confirm(request.jobId) };
       case 'search':
         return { ok: true, value: await searchBodies(context.store, context.embedder, request) };
+      case 'prepareAnswer':
+        await context.answerModel.prepare();
+        return { ok: true, value: null };
       case 'answer':
         return {
           ok: true,

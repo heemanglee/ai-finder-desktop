@@ -5,6 +5,11 @@ import type { AnswerPrompt } from './protocol';
 
 /** Writes an answer from a prompt, streaming its text as it is produced. */
 export interface AnswerModel {
+  /**
+   * Starts loading the model so it is ready when the sources are. Resolves
+   * when it is loaded, and rejects as `write` would when it cannot be.
+   */
+  prepare(): Promise<void>;
   /** Resolves with the whole answer after `onText` has received all of it. */
   write(prompt: AnswerPrompt, onText: (text: string) => void): Promise<string>;
   dispose(): Promise<void>;
@@ -28,24 +33,41 @@ interface Loaded {
 
 /**
  * Qwen3.5-4B instruct through node-llama-cpp, with thinking turned off (MVP
- * spec, "모델과 실행 방식"). It is loaded when a question needs an answer and
- * unloaded after `ANSWER_IDLE_MS` without one. Answers are written one at a
- * time, in the order they were asked.
+ * spec, "모델과 실행 방식"). It is loaded when a question is asked (`prepare`)
+ * and unloaded after `ANSWER_IDLE_MS` without one. Answers are written one at
+ * a time, in the order they were asked.
  */
 export class LlamaAnswerModel implements AnswerModel {
   private loading: Promise<Loaded> | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private idleTimer: NodeJS.Timeout | undefined;
+  /** Answers queued or being written. The model is not unloaded while any is. */
+  private writing = 0;
 
   constructor(
     private readonly modelPath: string,
     private readonly idleMs = ANSWER_IDLE_MS,
   ) {}
 
+  async prepare(): Promise<void> {
+    clearTimeout(this.idleTimer);
+    try {
+      await this.load();
+    } finally {
+      // A question with no sources never writes, so the wait starts here too.
+      if (this.writing === 0) this.armIdle();
+    }
+  }
+
   write(prompt: AnswerPrompt, onText: (text: string) => void): Promise<string> {
+    this.writing += 1;
+    clearTimeout(this.idleTimer);
     const run = this.queue.then(() => this.writeNow(prompt, onText));
     this.queue = run.catch(() => undefined);
-    return run;
+    return run.finally(() => {
+      this.writing -= 1;
+      if (this.writing === 0) this.armIdle();
+    });
   }
 
   async dispose(): Promise<void> {
@@ -59,28 +81,23 @@ export class LlamaAnswerModel implements AnswerModel {
   }
 
   private async writeNow(prompt: AnswerPrompt, onText: (text: string) => void): Promise<string> {
-    clearTimeout(this.idleTimer);
+    const { context } = await this.load();
+    const { LlamaChatSession, QwenChatWrapper } = await import('node-llama-cpp');
+    const sequence = context.getSequence();
+    const session = new LlamaChatSession({
+      contextSequence: sequence,
+      systemPrompt: prompt.system,
+      // `discourage` and a zero thought budget keep the model from thinking.
+      chatWrapper: new QwenChatWrapper({ variation: '3.5', thoughts: 'discourage' }),
+    });
     try {
-      const { context } = await this.load();
-      const { LlamaChatSession, QwenChatWrapper } = await import('node-llama-cpp');
-      const sequence = context.getSequence();
-      const session = new LlamaChatSession({
-        contextSequence: sequence,
-        systemPrompt: prompt.system,
-        // `discourage` and a zero thought budget keep the model from thinking.
-        chatWrapper: new QwenChatWrapper({ variation: '3.5', thoughts: 'discourage' }),
+      return await session.prompt(prompt.user, {
+        maxTokens: MAX_ANSWER_TOKENS,
+        budgets: { thoughtTokens: 0 },
+        onTextChunk: onText,
       });
-      try {
-        return await session.prompt(prompt.user, {
-          maxTokens: MAX_ANSWER_TOKENS,
-          budgets: { thoughtTokens: 0 },
-          onTextChunk: onText,
-        });
-      } finally {
-        session.dispose({ disposeSequence: true });
-      }
     } finally {
-      this.armIdle();
+      session.dispose({ disposeSequence: true });
     }
   }
 

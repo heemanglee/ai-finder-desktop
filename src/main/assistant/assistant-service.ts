@@ -36,6 +36,10 @@ function messageOf(error: unknown): string {
  * 3. `stage: 'answer'`, the `sources`, the answer a sentence at a time as
  *    `answer-delta`, and `done`. With no source the answer says nothing was
  *    found and no model is asked. A failure after the sources sends `failed`.
+ *
+ * The answer model starts loading when the question is accepted, alongside
+ * steps 1 and 2, and only its answer waits for the load (MVP spec, "모델과
+ * 실행 방식"). The sources are sent without waiting for it.
  */
 export class AssistantService {
   private readonly conversations: ConversationFolders;
@@ -58,9 +62,13 @@ export class AssistantService {
     if (!begun.ok) return begun;
     const { conversationId, rootPath } = begun.value;
     const requestId = randomUUID();
+    const ready = this.deps.answers.prepare().catch((error: unknown): Result<null> => ({
+      ok: false,
+      error: { code: 'internal', message: messageOf(error) },
+    }));
     // Start after the reply, so the renderer knows the request id before its first event.
     setTimeout(() => {
-      void this.answer(requestId, { ...request, rootPath }, emit).catch((error: unknown) => {
+      void this.answer(requestId, { ...request, rootPath }, ready, emit).catch((error: unknown) => {
         emit({ type: 'failed', requestId, message: messageOf(error) });
       });
     }, 0);
@@ -70,6 +78,7 @@ export class AssistantService {
   private async answer(
     requestId: string,
     request: AskRequest,
+    ready: Promise<Result<null>>,
     emit: (event: AnswerEvent) => void,
   ): Promise<void> {
     const { rootPath, attachedPaths } = request;
@@ -117,6 +126,11 @@ export class AssistantService {
       return;
     }
 
+    const prepared = await ready;
+    if (!prepared.ok) {
+      failed(`${prepared.error.code}: ${prepared.error.message}`);
+      return;
+    }
     const sentences = new SentenceStream();
     const written = await this.deps.answers.write(answerPrompt(question, found), (text) => {
       for (const sentence of sentences.push(text))

@@ -38,6 +38,12 @@ describe('the Qwen answer model without the model file', () => {
     await expect(model.write(prompt, () => undefined)).rejects.toThrow(/^model-not-installed: /);
     await model.dispose();
   });
+
+  it('reports that the model is not installed when asked to prepare', async () => {
+    const model = new LlamaAnswerModel(join(dir, 'answer.gguf'));
+    await expect(model.prepare()).rejects.toBeInstanceOf(ModelNotInstalledError);
+    await model.dispose();
+  });
 });
 
 /**

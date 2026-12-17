@@ -37,6 +37,8 @@ export type WorkerCall =
   | { method: 'cancelJob'; jobId: string }
   | { method: 'confirmJob'; jobId: string }
   | ({ method: 'search' } & BodySearchRequest)
+  /** Starts loading the answer model when a question is asked (AIF-43). */
+  | { method: 'prepareAnswer' }
   | { method: 'answer'; prompt: AnswerPrompt };
 
 /**
@@ -89,6 +91,8 @@ export interface WorkerCallResults {
   cancelJob: null;
   confirmJob: IndexJob;
   search: BodySearchResult;
+  /** Answers once the answer model is loaded. */
+  prepareAnswer: null;
   /** The whole answer. Its text also streams as `answer-text` messages while it is written. */
   answer: string;
 }

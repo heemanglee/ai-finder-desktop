@@ -23,7 +23,10 @@ function setup() {
       searched.push(request);
       return Promise.resolve({ ok: true, value: { hits: [], attachedLeads: [] } });
     },
-    answers: { write: () => Promise.resolve({ ok: true, value: '' }) },
+    answers: {
+      prepare: () => Promise.resolve({ ok: true, value: null }),
+      write: () => Promise.resolve({ ok: true, value: '' }),
+    },
     collectCandidates: () => Promise.resolve([]),
   });
   registerAssistantIpc({ handle: (channel, listener) => handlers.set(channel, listener) }, service);
