@@ -8,12 +8,18 @@ import { registerWatchIpc } from './files/watch-ipc';
 import { IndexingWorker } from './indexing-worker';
 import { registerSearchScopeIpc } from './search-scope-ipc';
 import { createWindowOptions } from './window-options';
+import { keepAppInBackground, windowHiddenForTests } from './test-window';
 import { registerFileOpsIpc } from './file-ops-ipc';
 import { registerTextIpc } from './text/text-ipc';
 
 // End-to-end tests point the app at a temporary data folder.
 const userDataDir = process.env.AIF_USER_DATA_DIR;
 if (userDataDir) app.setPath('userData', userDataDir);
+
+// Tests and scripted checks set AIF_TEST_HIDE_WINDOW=1 so the app never shows a window or
+// takes the focus from what the user is doing.
+const hideWindow = windowHiddenForTests();
+if (hideWindow) keepAppInBackground(app, process.platform);
 
 const indexingWorker = new IndexingWorker(() =>
   utilityProcess.fork(join(import.meta.dirname, 'indexing-worker.js'), [app.getPath('userData')], {
@@ -43,10 +49,11 @@ function createMainWindow(): void {
       process.platform,
       join(import.meta.dirname, '../preload/index.cjs'),
       screen.getPrimaryDisplay().workAreaSize,
+      hideWindow,
     ),
   );
   window.once('ready-to-show', () => {
-    window.show();
+    if (!hideWindow) window.show();
   });
 
   // electron-vite sets this variable to the renderer dev server in development.
