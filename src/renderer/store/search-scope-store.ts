@@ -50,6 +50,16 @@ interface SearchScopeState {
   cancelJob: (jobId: string) => Promise<void>;
   /** "위치로 이동": closes the popover, opens the folder that holds the item, and selects it. */
   reveal: (path: string) => Promise<void>;
+  /**
+   * Puts included items read elsewhere (the right-click menus) into the store,
+   * so the button and the popover show the same items as the menu.
+   */
+  setIncluded: (included: IncludedItem[]) => void;
+  /**
+   * Reads the included items again after a file operation that changes paths
+   * (rename, move, move to the trash). A failed read keeps the items shown.
+   */
+  reloadIncluded: () => Promise<void>;
 }
 
 /** Runs a preload call. A call main has no handler for rejects, which counts as `internal`. */
@@ -79,10 +89,7 @@ export const useSearchScopeStore = create<SearchScopeState>()((set, get) => {
 
   const readIncluded = async () => {
     const result = await settle(() => aiFinder().searchScope.includedItems());
-    if (!result.ok) return;
-    set({ included: result.value, loaded: true });
-    // The status button and the popover go away with the last included item outside the trash.
-    if (!shownIncluded().length && get().popoverOpen) set({ popoverOpen: false });
+    if (result.ok) get().setIncluded(result.value);
   };
 
   /**
@@ -293,5 +300,11 @@ export const useSearchScopeStore = create<SearchScopeState>()((set, get) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       focusItem(path);
     },
+    setIncluded: (included) => {
+      set({ included, loaded: true });
+      // The status button and the popover go away with the last included item outside the trash.
+      if (!shownIncluded().length && get().popoverOpen) set({ popoverOpen: false });
+    },
+    reloadIncluded: readIncluded,
   };
 });

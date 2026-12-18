@@ -110,6 +110,7 @@ function renameDialog(entry: FileEntry): void {
       const result = await settle(() => aiFinder().files.rename(entry.path, name));
       if (!result.ok) return dialogFailed('rename', result.error, [parent]);
       await showChanges([parent], result.value.path);
+      await useSearchScopeStore.getState().reloadIncluded();
       return null;
     },
   });
@@ -156,6 +157,8 @@ async function transferDialog(entry: FileEntry, copy: boolean): Promise<void> {
       const result = await settle(() => (copy ? files.copy(request) : files.move(request)));
       if (!result.ok) return dialogFailed(operation, result.error, []);
       await showChanges([source, destination]);
+      // A move changes the paths of included items inside it. A copy adds new paths only.
+      if (!copy) await useSearchScopeStore.getState().reloadIncluded();
       return null;
     },
   });
@@ -169,6 +172,8 @@ async function moveToTrash(entry: FileEntry): Promise<void> {
     return;
   }
   await showChanges([parent]);
+  // An included item in the trash leaves the button and the popover (prototype `includedItems`).
+  await useSearchScopeStore.getState().reloadIncluded();
 }
 
 async function openWithDefaultApp(entry: FileEntry): Promise<void> {
@@ -192,13 +197,17 @@ function searchScopeActions(includeTitle: string): SearchScopeActions {
   };
 }
 
-/** The included items and the jobs, read again for the menu. */
+/**
+ * The included items and the jobs, read again for the menu. The included items
+ * go into the store too, so the button and the popover show what the menu uses.
+ */
 async function searchScope() {
   const api = aiFinder().searchScope;
   const [included, jobs] = await Promise.all([
     settle(() => api.includedItems()),
     settle(() => api.jobs()),
   ]);
+  if (included.ok) useSearchScopeStore.getState().setIncluded(included.value);
   return {
     included: included.ok ? included.value : useSearchScopeStore.getState().included,
     jobs: jobs.ok ? jobs.value : useSearchScopeStore.getState().jobs,

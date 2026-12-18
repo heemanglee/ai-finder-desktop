@@ -3,6 +3,7 @@ import { createMockApi } from '../../src/preload/mock';
 import { openItemMenu } from '../../src/renderer/menu/commands';
 import { useBrowserStore } from '../../src/renderer/store/browser-store';
 import { useMenuStore } from '../../src/renderer/store/menu-store';
+import { useSearchScopeStore } from '../../src/renderer/store/search-scope-store';
 import type { AiFinderApi } from '../../src/shared/api';
 import type { FileEntry } from '../../src/shared/files';
 import type { ApiErrorCode, Result } from '../../src/shared/result';
@@ -22,6 +23,7 @@ beforeEach(async () => {
   vi.stubGlobal('CSS', { escape: (value: string) => value });
   await useBrowserStore.getState().start();
   useMenuStore.setState({ menu: null, dialog: null });
+  useSearchScopeStore.setState({ included: [], loaded: false, popoverOpen: false });
 });
 
 afterEach(() => {
@@ -185,5 +187,70 @@ describe('operations without a dialog', () => {
     await vi.waitFor(() => {
       expect(listFolder).toHaveBeenCalledWith('/홈/ai-finder');
     });
+  });
+});
+
+describe('the included items after a file operation', () => {
+  const includedPaths = () => useSearchScopeStore.getState().included.map((item) => item.path);
+
+  beforeEach(async () => {
+    // ai-finder is the included item of the sample. Its parent shows it as a row.
+    await useBrowserStore.getState().openFolder('/홈');
+  });
+
+  it('puts the included items the item menu reads into the store', async () => {
+    await openItemMenu(entryNamed('ai-finder'), 0, 0);
+    expect(includedPaths()).toEqual(['/홈/ai-finder']);
+  });
+
+  it('keeps the store when the item menu cannot read the included items', async () => {
+    useSearchScopeStore.setState({ included: [{ path: '/홈/before', excludedPaths: [] }] });
+    api.searchScope.includedItems = () => fail('internal');
+    await openItemMenu(entryNamed('ai-finder'), 0, 0);
+    expect(includedPaths()).toEqual(['/홈/before']);
+  });
+
+  it('reads them again after 이름 변경, with the new path', async () => {
+    await press('ai-finder', '이름 변경');
+    const request = dialog();
+    if (request?.kind !== 'name') throw new Error('no name dialog');
+
+    await expect(request.submit('project')).resolves.toBeNull();
+    expect(includedPaths()).toEqual(['/홈/project']);
+  });
+
+  it('reads them again after 이동, with the new path', async () => {
+    await press('ai-finder', '이동');
+    await vi.waitFor(() => {
+      expect(dialog()?.kind).toBe('folder');
+    });
+    const request = dialog();
+    if (request?.kind !== 'folder') throw new Error('no folder dialog');
+
+    await expect(request.submit('/홈/여행')).resolves.toBeNull();
+    expect(includedPaths()).toEqual(['/홈/여행/ai-finder']);
+  });
+
+  it('reads them again after 휴지통으로 이동, and the trashed item is not shown', async () => {
+    useSearchScopeStore.setState({ popoverOpen: true });
+    await press('ai-finder', '휴지통으로 이동');
+
+    await vi.waitFor(() => {
+      expect(includedPaths()).not.toEqual(['/홈/ai-finder']);
+    });
+    expect(includedPaths()).toHaveLength(1);
+    expect(includedPaths()[0]).toMatch(/\/ai-finder$/);
+    // Nothing left outside the trash: the popover closes.
+    expect(useSearchScopeStore.getState().popoverOpen).toBe(false);
+  });
+
+  it('keeps the store when the read after the operation fails', async () => {
+    await press('ai-finder', '이름 변경');
+    const request = dialog();
+    if (request?.kind !== 'name') throw new Error('no name dialog');
+    api.searchScope.includedItems = () => fail('internal');
+
+    await expect(request.submit('project')).resolves.toBeNull();
+    expect(includedPaths()).toEqual(['/홈/ai-finder']);
   });
 });

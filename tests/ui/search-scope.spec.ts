@@ -104,3 +104,51 @@ test('lists ended jobs newest first and scrolls inside the popover when they do 
   }));
   expect(overflow).toEqual({ scrolls: true, overflowY: 'auto' });
 });
+
+test('drops an included item moved to the trash from the popover, and hides the button with the last one', async ({
+  page,
+}) => {
+  const included = () => popover(page).getByRole('list', { name: '포함한 항목' });
+  const reveal = (name: string) =>
+    included().getByRole('button', { name: `‘${name}’ 위치로 이동` });
+  await page
+    .getByRole('navigation', { name: '사이드바' })
+    .getByRole('button', { name: '홈' })
+    .click();
+  await row(page, '여행').click({ button: 'right', position: { x: 90, y: 12 } });
+  await menuItem(page, '검색 대상에 포함').click();
+  await expect(reveal('여행')).toBeVisible();
+  await expect(reveal('ai-finder')).toBeVisible();
+
+  // The right-click menu keeps the popover open, as the prototype does.
+  await row(page, '여행').click({ button: 'right', position: { x: 90, y: 12 } });
+  await menuItem(page, '휴지통으로 이동').click();
+  await expect(reveal('여행')).toBeHidden();
+  await expect(reveal('ai-finder')).toBeVisible();
+
+  await row(page, 'ai-finder').click({ button: 'right', position: { x: 90, y: 12 } });
+  await menuItem(page, '휴지통으로 이동').click();
+  await expect(popover(page)).toBeHidden();
+  await expect(status(page)).toBeHidden();
+});
+
+test('shows the new path of an included item after 이름 변경', async ({ page }) => {
+  await page
+    .getByRole('navigation', { name: '사이드바' })
+    .getByRole('button', { name: '홈' })
+    .click();
+  await status(page).click();
+  const included = popover(page).getByRole('list', { name: '포함한 항목' });
+  await expect(included.getByRole('button', { name: '‘ai-finder’ 위치로 이동' })).toBeVisible();
+
+  await row(page, 'ai-finder').click({ button: 'right', position: { x: 90, y: 12 } });
+  await menuItem(page, '이름 변경').click();
+  const rename = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('heading', { name: '이름 변경' }) });
+  await rename.getByRole('textbox').fill('project');
+  await rename.getByRole('button', { name: '확인' }).click();
+
+  await expect(included.getByRole('button', { name: '‘project’ 위치로 이동' })).toBeVisible();
+  await expect(included.getByRole('button', { name: '‘ai-finder’ 위치로 이동' })).toBeHidden();
+});
