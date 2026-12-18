@@ -29,7 +29,20 @@ export type DialogRequest =
       options: { path: string; label: string }[];
       submit: Submit<string>;
     }
-  | { kind: 'confirm'; title: string; text: string; submit: Submit<null> }
+  | {
+      kind: 'confirm';
+      title: string;
+      text: string;
+      submit: Submit<null>;
+      /** The confirm button's label. Defaults to 확인. */
+      okLabel?: string;
+      /** Names the dialog by its title (`aria-labelledby`), as the large folder confirmation does. */
+      labelled?: boolean;
+      /** Runs when the dialog closes without confirming: 취소 or Esc. */
+      cancelled?: () => void;
+      /** Tells the dialog apart, so it can be closed when what it asks about is gone. */
+      tag?: string;
+    }
   /** A failure notice with one button, 닫기. `closed` runs once it closes. */
   | { kind: 'notice'; title: string; text: string; closed?: (() => void) | undefined };
 
@@ -41,6 +54,8 @@ interface MenuState {
   closeMenu: () => void;
   showDialog: (dialog: DialogRequest) => void;
   closeDialog: () => void;
+  /** Closes the open dialog if it has the tag, without running its `cancelled`. */
+  closeDialogTagged: (tag: string) => void;
 }
 
 let dialogs = 0;
@@ -60,5 +75,10 @@ export const useMenuStore = create<MenuState>()((set) => ({
   },
   closeDialog: () => {
     set({ dialog: null });
+  },
+  closeDialogTagged: (tag) => {
+    set((state) =>
+      state.dialog?.kind === 'confirm' && state.dialog.tag === tag ? { dialog: null } : {},
+    );
   },
 }));

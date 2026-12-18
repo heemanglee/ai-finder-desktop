@@ -205,6 +205,38 @@ button:disabled {
   background: var(--color-pressed);
   color: var(--color-accent);
 }
+#activity {
+  color: var(--color-index-mark);
+}
+/* The click target is always the button itself. */
+#activity > * {
+  pointer-events: none;
+}
+#activity[aria-expanded='true'] {
+  background: var(--color-pressed);
+}
+#activity .spinner {
+  width: 14px;
+  height: 14px;
+  border-top-color: var(--color-index-mark);
+}
+.ring {
+  width: 16px;
+  height: 16px;
+  transform: rotate(-90deg);
+}
+.ring circle {
+  fill: none;
+  stroke-width: 2.6;
+}
+.ring-track {
+  stroke: var(--color-separator);
+}
+.ring-bar {
+  stroke: var(--color-index-mark);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.3s;
+}
 
 .views .icon-button[aria-checked='true'] {
   background: var(--color-pressed);
@@ -850,6 +882,237 @@ dialog select {
   background: var(--color-accent);
   color: var(--color-text-on-accent);
   box-shadow: none;
+}
+/* Not in the prototype: a failed confirm (검색 대상에서 제거) shows under the text and the dialog stays open. */
+dialog p.dialog-error {
+  margin-top: 8px;
+  color: var(--color-text);
+}
+
+/* ---------- 검색 대상 반영 팝오버 ---------- */
+.activity-pop {
+  position: fixed;
+  z-index: 15;
+  width: 320px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--color-menu-bg);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+  backdrop-filter: blur(20px);
+}
+.activity-pop h2 {
+  margin: 0 2px 8px;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
+}
+.job {
+  padding: 10px 12px;
+  background: var(--color-window-bg);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+.job + .job {
+  margin-top: 8px;
+}
+.job-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.job-head > .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--color-index-mark);
+}
+.job-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-weight-semibold);
+}
+.job-state {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+}
+.job.done .job-state {
+  color: var(--color-success);
+}
+.job-head .icon-button {
+  width: 22px;
+  height: 22px;
+}
+.job-head .icon-button .icon {
+  width: 14px;
+  height: 14px;
+}
+.job-path {
+  margin: 2px 0 0 26px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.job-bar {
+  height: 4px;
+  margin: 8px 0 6px;
+  background: var(--color-separator);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.job-bar span {
+  display: block;
+  height: 100%;
+  background: var(--color-index-mark);
+  border-radius: var(--radius-pill);
+  transition: width 0.3s;
+}
+.job-bar.indeterminate span {
+  width: 30% !important;
+  animation: indeterminate 1.1s ease-in-out infinite;
+}
+@keyframes indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+.job.done .job-bar span {
+  background: var(--color-success);
+}
+/* A failed job's bar is gray like a cancelled one (MVP spec, AIF-35). */
+.job.cancelled .job-bar span,
+.job.failed .job-bar span {
+  background: var(--color-text-tertiary);
+}
+.job-detail {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+}
+.job-issues {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-small);
+}
+.job-issues li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+.job-issues .icon {
+  width: 13px;
+  height: 13px;
+  margin-top: 1px;
+  color: var(--color-warning);
+}
+.jobs-empty {
+  margin: 0 2px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+.activity-pop h2.included-title {
+  margin-top: 14px;
+}
+.included {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.included-item {
+  padding: 10px 12px;
+  background: var(--color-window-bg);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+.included-item + .included-item {
+  margin-top: 8px;
+}
+.included-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.included-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-weight-semibold);
+}
+.included-actions {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 0 26px;
+}
+.included-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--color-chip-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+.included-actions button .icon {
+  width: 12px;
+  height: 12px;
+}
+.included-actions button:hover {
+  background: var(--color-chip-hover);
+  color: var(--color-text);
+}
+.exclusions-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0 0 22px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+.exclusions-toggle .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+  color: var(--color-disclosure);
+  transition: transform 0.12s;
+}
+.exclusions-toggle[aria-expanded='true'] .icon {
+  transform: rotate(90deg);
+}
+.exclusions {
+  margin: 4px 0 0 42px;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+}
+.exclusions li {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-foot {
+  display: block;
+  margin: 10px 2px 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
 }
 
 /* ---------- 검색 패널 ---------- */

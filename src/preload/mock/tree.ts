@@ -11,6 +11,18 @@ export interface MockNode {
   /** ISO 8601 in UTC, as `z.iso.datetime()` accepts it. */
   modifiedAt: string;
   body: string;
+  /**
+   * Supported documents inside this folder that the sample does not create, only
+   * counts. The prototype's `bulk`: it shows the large folder confirmation without
+   * thousands of nodes. The scan counts them, and only the documents in the tree
+   * are processed after the confirmation.
+   */
+  bulk?: number;
+  /**
+   * A document another program holds locked, the prototype's `locked`. Scans skip
+   * it with `temporarily-unavailable` and its published text stays.
+   */
+  locked?: boolean;
 }
 
 /**

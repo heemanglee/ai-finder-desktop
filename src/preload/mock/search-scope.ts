@@ -31,6 +31,12 @@ interface JobRecord {
   skipped: IndexJob['skipped'];
   removed: number[];
   other: number;
+  /**
+   * Documents the scan counted but the sample does not create (`MockNode.bulk`).
+   * They count toward the confirmation and the reported total until the job is
+   * confirmed. Only the documents in the tree are processed.
+   */
+  uncreated: number;
   timer: ReturnType<typeof setTimeout> | undefined;
   /** How to undo the inclusion when the job is cancelled while awaiting confirmation. */
   undo: (() => void) | null;
@@ -167,6 +173,7 @@ export class MockSearchScope {
       return fail('cancelled', `Job ${jobId} is ${job.status}, not awaiting confirmation.`);
     }
     job.status = 'running';
+    job.uncreated = 0;
     this.step(job);
     return ok(this.snapshot(job));
   }
@@ -243,6 +250,7 @@ export class MockSearchScope {
       skipped: [],
       removed: [],
       other: 0,
+      uncreated: 0,
       timer: undefined,
       undo,
     };
@@ -268,22 +276,22 @@ export class MockSearchScope {
         .filter(isSupportedDocument)
         .sort((a, b) => this.tree.pathOf(a.id).localeCompare(this.tree.pathOf(b.id), 'ko'));
       job.other = scope.length - docs.length;
-      job.skipped = docs
-        .filter((doc) => !doc.body)
-        .map((doc) => ({
-          fileId: fileIdOf(doc.id),
-          path: this.tree.pathOf(doc.id),
-          reason: this.skipReason(doc),
-        }));
-      for (const doc of docs) if (!doc.body) this.problems.set(doc.id, this.skipReason(doc));
+      // Documents without text and documents that cannot be read now are skipped.
+      // A document that cannot be read now keeps its published text.
+      const skipped = docs.filter((doc) => !doc.body || this.isUnavailable(doc));
+      job.skipped = skipped.map((doc) => ({
+        fileId: fileIdOf(doc.id),
+        path: this.tree.pathOf(doc.id),
+        reason: this.skipReason(doc),
+      }));
+      for (const doc of skipped) this.problems.set(doc.id, this.skipReason(doc));
       job.queue = docs
         .filter(
-          (doc) =>
-            doc.body &&
-            (this.published.get(doc.id) !== doc.body ||
-              this.unavailable.has(this.tree.pathOf(doc.id))),
+          (doc) => doc.body && !this.isUnavailable(doc) && this.published.get(doc.id) !== doc.body,
         )
         .map((doc) => doc.id);
+      // Only a job that newly includes items asks for confirmation, so only it counts them.
+      job.uncreated = job.undo ? this.uncreatedIn(job) : 0;
       job.removed = [...this.published.keys()].filter((id) => {
         const doc = this.tree.get(id);
         return !doc || !this.covered(doc) || !doc.body;
@@ -291,15 +299,16 @@ export class MockSearchScope {
       this.emit({
         type: 'scan-finished',
         jobId: job.id,
-        total: job.queue.length,
+        total: job.queue.length + job.uncreated,
         removed: job.removed.length,
         other: job.other,
         skipped: structuredClone(job.skipped),
       });
-      if (job.undo && job.queue.length > this.timing.confirmationThreshold) {
+      const total = job.queue.length + job.uncreated;
+      if (job.undo && total > this.timing.confirmationThreshold) {
         job.status = 'awaiting-confirmation';
         job.timer = undefined;
-        this.emit({ type: 'confirmation-required', jobId: job.id, total: job.queue.length });
+        this.emit({ type: 'confirmation-required', jobId: job.id, total });
         return;
       }
       job.status = 'running';
@@ -318,15 +327,7 @@ export class MockSearchScope {
     const path = this.tree.pathOf(id);
     this.emit({ type: 'document-started', jobId: job.id, fileId, path });
     job.timer = setTimeout(() => {
-      if (this.unavailable.has(path)) {
-        // The document cannot be read now. Its published text stays, and the next refresh retries it.
-        const reason = 'temporarily-unavailable';
-        job.skipped.push({ fileId, path, reason });
-        this.problems.set(id, reason);
-        this.emit({ type: 'document-skipped', jobId: job.id, fileId, path, reason });
-      } else {
-        this.emit({ type: 'document-finished', jobId: job.id, fileId, path });
-      }
+      this.emit({ type: 'document-finished', jobId: job.id, fileId, path });
       job.at++;
       this.step(job);
     }, this.timing.documentMs);
@@ -338,7 +339,7 @@ export class MockSearchScope {
     for (const id of job.removed) next.delete(id);
     for (const id of job.queue) {
       const doc = this.tree.get(id);
-      if (!doc?.body || this.unavailable.has(this.tree.pathOf(id))) continue;
+      if (!doc?.body) continue;
       next.set(id, doc.body);
       this.problems.delete(id);
     }
@@ -370,7 +371,30 @@ export class MockSearchScope {
   }
 
   private skipReason(doc: MockNode): SkipReason {
+    if (this.isUnavailable(doc)) return 'temporarily-unavailable';
     return /\.pdf$/i.test(doc.name) ? 'no-text-layer' : 'empty';
+  }
+
+  /** A document locked by another program, or one the options name as unreadable now. */
+  private isUnavailable(doc: MockNode): boolean {
+    return doc.locked === true || this.unavailable.has(this.tree.pathOf(doc.id));
+  }
+
+  /** The documents the scope counts but the sample does not create. */
+  private uncreatedIn(job: JobRecord): number {
+    const roots = job.root === null ? [...this.registered] : [job.root];
+    const ids = new Set<number>();
+    for (const root of roots) {
+      if (!this.tree.get(root)) continue;
+      ids.add(root);
+      for (const node of this.tree.descendants(root)) ids.add(node.id);
+    }
+    let count = 0;
+    for (const id of ids) {
+      const node = this.tree.get(id);
+      if (node && this.covered(node)) count += node.bulk ?? 0;
+    }
+    return count;
   }
 
   private snapshot(job: JobRecord): IndexJob {
@@ -379,7 +403,7 @@ export class MockSearchScope {
       id: job.id,
       rootPath: job.root === null ? null : this.tree.pathOf(job.root),
       status: job.status,
-      total: job.queue.length,
+      total: job.queue.length + job.uncreated,
       done: job.status === 'done' ? job.queue.length : job.at,
       currentPath: current === undefined ? null : this.tree.pathOf(current),
       removed: job.removed.length,

@@ -3,6 +3,7 @@ import { aiFinder } from '../api';
 import { droppedItem, isItemDrag } from '../drag';
 import { pathSteps } from '../format';
 import { Icon } from '../Icon';
+import { IndexNotice } from '../search-scope/IndexNotice';
 import { useAssistantStore } from '../store/assistant-store';
 import { useBrowserStore } from '../store/browser-store';
 import { useUiStore } from '../store/ui-store';
@@ -170,8 +171,11 @@ export function Panel() {
         <Icon name="folder-line" />
         <span>{rootPath === undefined ? '' : scopeLabel(rootPath, homePath)}</span>
       </p>
-      {/* The search scope notice (AIF-35) goes here. */}
-      <div id="index-notice" className="index-notice" hidden></div>
+      {rootPath === undefined ? (
+        <div id="index-notice" className="index-notice" hidden></div>
+      ) : (
+        <IndexNotice folder={rootPath} />
+      )}
       {/* The conversation history (AIF-40) fills this view. */}
       <div id="history-view" hidden={!historyOpen}>
         <h2>대화 기록</h2>

@@ -1,5 +1,6 @@
 import { aiFinder } from './api';
 import { Icon, type IconName } from './Icon';
+import { ActivityButton } from './search-scope/Activity';
 import { shortcutLabel } from './shortcuts';
 import { useBrowserStore } from './store/browser-store';
 import { useUiStore, type ViewMode } from './store/ui-store';
@@ -72,6 +73,7 @@ export function Toolbar() {
           </button>
         ))}
       </div>
+      <ActivityButton />
       <div className="capsule">
         <button
           id="toggle"

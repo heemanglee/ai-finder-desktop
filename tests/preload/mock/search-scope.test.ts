@@ -223,16 +223,21 @@ describe('mock preload search scope', () => {
     value(await api.searchScope.refresh());
     await vi.advanceTimersByTimeAsync(1000);
 
+    // The scan skips it, as the prototype does, so nothing is processed again.
     expect(events).toContainEqual(
       expect.objectContaining({
-        type: 'document-skipped',
-        path: unavailable,
-        reason: 'temporarily-unavailable',
+        type: 'scan-finished',
+        total: 0,
+        skipped: expect.arrayContaining([
+          expect.objectContaining({ path: unavailable, reason: 'temporarily-unavailable' }),
+        ]) as unknown,
       }),
     );
     expect(value(await api.searchScope.jobs())[0]).toMatchObject({
       status: 'done',
-      skipped: [expect.objectContaining({ path: unavailable, reason: 'temporarily-unavailable' })],
+      skipped: expect.arrayContaining([
+        expect.objectContaining({ path: unavailable, reason: 'temporarily-unavailable' }),
+      ]) as unknown,
     });
     expect(await states([unavailable])).toEqual({
       [unavailable]: { state: 'failed', reason: 'temporarily-unavailable' },
@@ -248,6 +253,49 @@ describe('mock preload search scope', () => {
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(answers).toEqual(['README.md']);
+  });
+
+  it('skips AGENTS.md as locked when refreshed and keeps it searchable, as in 32-temporary-skip.png', async () => {
+    const { api, states } = setup();
+    const agents = `${PROJECT}/AGENTS.md`;
+
+    value(await api.searchScope.refresh());
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(value(await api.searchScope.jobs())[0]).toMatchObject({
+      status: 'done',
+      total: 0,
+      other: 4,
+      skipped: [expect.objectContaining({ path: agents, reason: 'temporarily-unavailable' })],
+    });
+    expect(await states([agents])).toEqual({
+      [agents]: { state: 'failed', reason: 'temporarily-unavailable' },
+    });
+  });
+
+  it('asks to confirm 2,400 documents for 자료 보관함 and processes only its one sample document', async () => {
+    const { api, events } = setup();
+    const archive = '/홈/자료 보관함';
+
+    const job = value(await api.searchScope.include(archive));
+    await vi.advanceTimersByTimeAsync(400);
+
+    expect(events.at(-1)).toEqual({ type: 'confirmation-required', jobId: job.id, total: 2400 });
+    expect(value(await api.searchScope.jobs())[0]).toMatchObject({
+      status: 'awaiting-confirmation',
+      total: 2400,
+    });
+    expect(value(await api.searchScope.confirmJob(job.id))).toMatchObject({
+      status: 'running',
+      total: 1,
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(value(await api.searchScope.jobs())[0]).toMatchObject({ status: 'done', total: 1 });
+
+    // A refresh later counts only what it processes and asks nothing.
+    value(await api.searchScope.refresh());
+    await vi.advanceTimersByTimeAsync(400);
+    expect(value(await api.searchScope.jobs())[0]).toMatchObject({ status: 'done', total: 0 });
   });
 
   it('excludes a file inside an included folder and lists it under that folder', async () => {

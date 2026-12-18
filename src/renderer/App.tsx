@@ -7,9 +7,11 @@ import { aiFinder } from './api';
 import { ContextMenu } from './ContextMenu';
 import { Dialog } from './Dialog';
 import { Panel } from './panel/Panel';
+import { ActivityPopover } from './search-scope/Activity';
 import { shortcutAction } from './shortcuts';
 import { Sidebar } from './Sidebar';
 import { useBrowserStore } from './store/browser-store';
+import { useSearchScopeStore } from './store/search-scope-store';
 import { useUiStore } from './store/ui-store';
 import { useViewStore } from './store/view-store';
 import { Toolbar } from './Toolbar';
@@ -30,6 +32,9 @@ export function App() {
   useEffect(() => {
     void start();
   }, [start]);
+
+  // Search scope progress: the jobs, the included items, and the marks next to names.
+  useEffect(() => useSearchScopeStore.getState().start(), []);
 
   // Main reports changes made outside the app in the folder now open.
   useEffect(
@@ -102,6 +107,7 @@ export function App() {
         </section>
       </main>
       <ContextMenu />
+      <ActivityPopover />
       <Dialog />
     </>
   );

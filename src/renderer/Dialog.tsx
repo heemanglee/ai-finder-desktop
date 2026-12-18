@@ -18,13 +18,17 @@ export function Dialog() {
 function DialogWindow({ request }: { request: DialogRequest }) {
   const closeDialog = useMenuStore((state) => state.closeDialog);
   const onClose = () => {
+    const confirmed = ref.current?.returnValue === 'ok';
     closeDialog();
     if (request.kind === 'notice') request.closed?.();
+    if (request.kind === 'confirm' && !confirmed) request.cancelled?.();
   };
   const ref = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement & HTMLSelectElement>(null);
   const okButton = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
+  // A confirm dialog has no field: its failure shows under the text.
+  const [failure, setFailure] = useState('');
 
   // The last failure stays on the field as its validity message, and a field with one
   // fails the browser's form check, which would stop the submit before onSubmit runs.
@@ -37,6 +41,7 @@ function DialogWindow({ request }: { request: DialogRequest }) {
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
+    node.returnValue = '';
     node.showModal();
     if (request.kind === 'name') {
       field.current?.focus();
@@ -57,6 +62,7 @@ function DialogWindow({ request }: { request: DialogRequest }) {
         ref.current?.close('ok');
         return;
       }
+      if (request.kind === 'confirm') setFailure(message);
       const input = field.current;
       if (input && message) {
         input.setCustomValidity(message);
@@ -66,7 +72,12 @@ function DialogWindow({ request }: { request: DialogRequest }) {
   };
 
   return (
-    <dialog id="dialog" ref={ref} onClose={onClose}>
+    <dialog
+      id="dialog"
+      ref={ref}
+      onClose={onClose}
+      aria-labelledby={request.kind === 'confirm' && request.labelled ? 'dialogTitle' : undefined}
+    >
       <form
         method="dialog"
         onSubmit={onSubmit}
@@ -108,6 +119,11 @@ function DialogWindow({ request }: { request: DialogRequest }) {
             </select>
           )}
           {(request.kind === 'confirm' || request.kind === 'notice') && <p>{request.text}</p>}
+          {failure && (
+            <p className="dialog-error" role="alert">
+              {failure}
+            </p>
+          )}
         </div>
         <div className="end">
           <button value="cancel" formNoValidate>
@@ -115,7 +131,7 @@ function DialogWindow({ request }: { request: DialogRequest }) {
           </button>
           {request.kind !== 'notice' && (
             <button id="ok" ref={okButton} value="ok" className="primary" onClick={clearFailure}>
-              확인
+              {(request.kind === 'confirm' && request.okLabel) || '확인'}
             </button>
           )}
         </div>
