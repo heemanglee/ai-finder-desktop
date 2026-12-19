@@ -127,7 +127,7 @@ afterEach(async () => {
   // Let a job that is still running finish before the store closes.
   main.send({ type: 'shutdown' });
   await sleep(IDLE_MS);
-  harness.close();
+  await harness.close();
 });
 
 describe('the indexing worker host', () => {

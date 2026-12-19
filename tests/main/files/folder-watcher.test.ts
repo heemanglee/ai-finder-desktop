@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FolderWatcher, type WatchFolderFn } from '../../../src/main/files/folder-watcher';
 import type { FolderChange } from '../../../src/shared/files';
 import { removeFolder, tempFolder } from './helpers';
+import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
+
+vi.setConfig({ testTimeout: REAL_FILES_TIMEOUT_MS, hookTimeout: REAL_FILES_TIMEOUT_MS });
 
 /** Waits for a real file system call (stat) to finish while timers are fake. */
 async function until(done: () => boolean, ms = 3000): Promise<void> {
@@ -273,11 +276,11 @@ describe('FolderWatcher on the real file system', () => {
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  /** Waits until nothing arrived for 700 ms (more than a batch), then forgets what did. */
-  async function quiet(): Promise<void> {
+  /** Waits until nothing arrived for `ms` (more than a batch), then forgets what did. */
+  async function quiet(ms = 700): Promise<void> {
     for (;;) {
       const count = events.length;
-      await sleep(700);
+      await sleep(ms);
       if (events.length === count) break;
     }
     events = [];
@@ -333,16 +336,27 @@ describe('FolderWatcher on the real file system', () => {
   });
 
   it('merges a burst of changes into one event', async () => {
+    // A batch of 1 s rather than 300 ms. Writing the 20 files took 50 to 130 ms on
+    // the Windows CI runner, but now and then more than 300 ms under load, which
+    // split the burst into two events (AIF-60). This test checks the merging, not
+    // the length of the batch.
+    watcher.stop();
+    watcher = new FolderWatcher((change) => events.push({ change, at: performance.now() }), {
+      batchMs: 1000,
+    });
     await watcher.watch(folder);
-    await quiet();
+    await quiet(1300);
 
     for (let i = 0; i < 20; i++) await writeFile(join(folder, `burst-${String(i)}.txt`), 'x');
-    await vi.waitFor(() => {
-      expect(events.length).toBeGreaterThan(0);
-    });
-    await sleep(700);
+    await vi.waitFor(
+      () => {
+        expect(events.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 },
+    );
+    // Longer than a batch, so a second one would have been sent by now.
+    await sleep(1300);
 
-    // Writing 20 small files takes well under 300 ms, so they fall in one batch.
     expect(events).toHaveLength(1);
   });
 

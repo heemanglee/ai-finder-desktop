@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type SystemHiddenReader,
   hiddenRules,
@@ -12,6 +12,9 @@ import {
   readSystemHiddenNamesWithDir,
 } from '../../../src/main/files/hidden';
 import { removeFolder, setAttributes, tempFolder } from './helpers';
+import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
+
+vi.setConfig({ testTimeout: REAL_FILES_TIMEOUT_MS, hookTimeout: REAL_FILES_TIMEOUT_MS });
 
 /** What `cmd /u` writes: UTF-16LE lines ending in CRLF. */
 function dirOutput(lines: string[]): Buffer {
@@ -140,7 +143,10 @@ describe.runIf(process.platform === 'win32')('readSystemHiddenNamesWithDir on Wi
       setAttributes(join(folder, 'only-hidden.txt'), '+h');
     }
 
-    const [inPlain, inTricky, inRoot] = await readSystemHiddenNamesWithDir([plain, tricky, root]);
+    const [inPlain, inTricky, inRoot] = await readSystemHiddenNamesWithDir(
+      [plain, tricky, root],
+      REAL_FILES_TIMEOUT_MS,
+    );
 
     expect(inPlain).toEqual(new Set(['desktop.ini', '시스템.txt']));
     expect(inTricky).toEqual(new Set(['desktop.ini', '시스템.txt']));
@@ -153,7 +159,7 @@ describe.runIf(process.platform === 'win32')('readSystemHiddenNamesWithDir on Wi
     const before = process.env.DIRCMD;
     process.env.DIRCMD = '/p /w';
     try {
-      await expect(readSystemHiddenNamesWithDir([root])).resolves.toEqual([
+      await expect(readSystemHiddenNamesWithDir([root], REAL_FILES_TIMEOUT_MS)).resolves.toEqual([
         new Set(['desktop.ini']),
       ]);
     } finally {
@@ -202,9 +208,9 @@ describe.runIf(process.platform === 'win32')('readSystemHiddenNamesWithDir on Wi
         await writeFile(join(folder, 'desktop.ini'), '');
         setAttributes(join(folder, 'desktop.ini'), '+h', '+s');
 
-        await expect(readSystemHiddenNamesWithDir([folder])).resolves.toEqual([
-          new Set(['desktop.ini']),
-        ]);
+        await expect(
+          readSystemHiddenNamesWithDir([folder], REAL_FILES_TIMEOUT_MS),
+        ).resolves.toEqual([new Set(['desktop.ini'])]);
       } finally {
         if (before === undefined)
           execFileSync('reg', ['delete', key, '/v', 'DelayedExpansion', '/f']);
@@ -227,10 +233,9 @@ describe.runIf(process.platform === 'win32')('readSystemHiddenNamesWithDir on Wi
   it('reports no system items for a folder it cannot read, without failing', async () => {
     const gone = join(root, 'gone');
 
-    await expect(readSystemHiddenNamesWithDir([gone, root])).resolves.toEqual([
-      new Set(),
-      new Set(),
-    ]);
+    await expect(
+      readSystemHiddenNamesWithDir([gone, root], REAL_FILES_TIMEOUT_MS),
+    ).resolves.toEqual([new Set(), new Set()]);
   });
 
   it('reports no system items when the read times out', async () => {

@@ -1,9 +1,12 @@
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IndexEvent } from '../../../src/shared/search-scope';
 import { nodeFileSystem } from '../../../src/workers/indexing/file-system';
 import { Harness } from './engine-helpers';
+import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
+
+vi.setConfig({ testTimeout: REAL_FILES_TIMEOUT_MS, hookTimeout: REAL_FILES_TIMEOUT_MS });
 
 // AIF-57: a file replaced at the same path (a save that renames a temporary
 // file over the original) keeps its place in the index under its new FileId.
@@ -14,8 +17,8 @@ beforeAll(async () => {
   await import('pdfjs-dist/legacy/build/pdf.mjs');
 }, 60_000);
 
-afterEach(() => {
-  h.close();
+afterEach(async () => {
+  await h.close();
 });
 
 async function includeAndWait(path: string) {

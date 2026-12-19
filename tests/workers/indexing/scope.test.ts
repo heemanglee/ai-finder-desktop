@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IndexEvent } from '../../../src/shared/search-scope';
 import { IndexingEngine } from '../../../src/workers/indexing/engine';
 import {
@@ -11,6 +11,9 @@ import {
 } from '../../../src/workers/indexing/file-system';
 import { IndexStore } from '../../../src/workers/indexing/index-store';
 import { Harness } from './engine-helpers';
+import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
+
+vi.setConfig({ testTimeout: REAL_FILES_TIMEOUT_MS, hookTimeout: REAL_FILES_TIMEOUT_MS });
 
 // AIF-34: the search scope entries (include and exclude), the "포함한 항목"
 // list, taking items out, cleaning up deleted included items, and following
@@ -18,8 +21,8 @@ import { Harness } from './engine-helpers';
 
 let harness: Harness | undefined;
 
-afterEach(() => {
-  harness?.close();
+afterEach(async () => {
+  await harness?.close();
   harness = undefined;
 });
 

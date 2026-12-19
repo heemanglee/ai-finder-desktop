@@ -139,6 +139,8 @@ async function call(context: CallContext, request: WorkerCall): Promise<Result<u
           ok: true,
           value: await context.answerModel.write(request.prompt, context.onAnswerText),
         };
+      case 'folderQuestions':
+        return { ok: true, value: context.store.folderQuestions(request.folder) };
       case 'conversationRoot':
       case 'saveQuestion':
       case 'saveAnswer':

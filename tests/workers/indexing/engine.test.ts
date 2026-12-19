@@ -5,6 +5,9 @@ import type { IndexEvent } from '../../../src/shared/search-scope';
 import { CONFIRMATION_THRESHOLD, EngineError } from '../../../src/workers/indexing/engine';
 import { nodeFileSystem, type FileSystem } from '../../../src/workers/indexing/file-system';
 import { Harness } from './engine-helpers';
+import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
+
+vi.setConfig({ testTimeout: REAL_FILES_TIMEOUT_MS, hookTimeout: REAL_FILES_TIMEOUT_MS });
 
 const scannedPdf = readFileSync(join(import.meta.dirname, '../../fixtures/pdf/image-only.pdf'));
 
@@ -16,8 +19,8 @@ beforeAll(async () => {
   await import('pdfjs-dist/legacy/build/pdf.mjs');
 }, 60_000);
 
-afterEach(() => {
-  harness.close();
+afterEach(async () => {
+  await harness.close();
 });
 
 const types = (events: IndexEvent[]) => events.map((e) => e.type);
@@ -987,5 +990,35 @@ describe('the job queue', () => {
     expect(end).toMatchObject({ type: 'failed', message: 'model-not-installed' });
     expect(harness.found('첫 문서')).toEqual([harness.path('a.md')]);
     expect(harness.store.counts().staged).toBe(0);
+  });
+});
+
+describe('the test harness (AIF-60)', () => {
+  it('cancels a job that is still running and waits for it before closing the store', async () => {
+    // A read that ends only when released, like a test that timed out in the middle of a job.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fs: FileSystem = {
+      ...nodeFileSystem,
+      readFile: async (path) => {
+        await held;
+        return nodeFileSystem.readFile(path);
+      },
+    };
+    harness = new Harness({ fs });
+    harness.write('a.md', '읽는 중인 문서');
+    const job = await harness.engine.include(harness.root);
+    await harness.next('document-started', job.id);
+
+    const closing = harness.close();
+    release();
+    await closing;
+
+    // The job ended before the store closed. Had it gone on, it would have failed
+    // with "The database connection is not open" as an unhandled error.
+    expect(harness.eventsOf(job.id).at(-1)).toMatchObject({ type: 'cancelled' });
+    expect(harness.engine.jobs()[0]?.status).toBe('cancelled');
   });
 });
