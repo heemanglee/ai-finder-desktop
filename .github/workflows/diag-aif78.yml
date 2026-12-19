@@ -32,6 +32,17 @@ jobs:
             npx vitest run --silent=false > "full-$i.log" 2>&1 || echo "full run $i failed"
             grep -E "folder-watcher steps|within a second|Test Files" "full-$i.log" || true
           done
+      - name: Full suite inside Electron's Node runtime three times (where both failures were)
+        shell: bash
+        env:
+          AIF_SCALE: '1'
+          AIF_WATCH_DIAG: '1'
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          for i in 1 2 3; do
+            npx electron node_modules/vitest/vitest.mjs run --silent=false > "electron-$i.log" 2>&1 || echo "electron run $i failed"
+            grep -E "folder-watcher steps|within a second|Test Files" "electron-$i.log" || true
+          done
       - name: The timing test alone, 20 times
         shell: bash
         env:
