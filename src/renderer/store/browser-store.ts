@@ -8,7 +8,11 @@ import { pathSteps, sortEntries } from '../format';
 
 /** What the file view shows for one folder. */
 export interface FolderView {
-  folder: FileEntry;
+  /**
+   * The open folder. Only its path and name are kept: a folder that could not
+   * be read (`error` set) has no entry from main, only the path it was opened at.
+   */
+  folder: Pick<FileEntry, 'path' | 'name'>;
   /** Folders first, then by name. */
   entries: FileEntry[];
   /** The state next to each name, by path. */
@@ -72,10 +76,32 @@ export function keepSelected(selected: readonly string[], entries: readonly File
   return selected.filter((path) => present.has(path));
 }
 
+/**
+ * The view of a folder that could not be read: no items, and the path bar and
+ * title still show the folder (MVP spec "열린 폴더를 읽지 못할 때").
+ */
+function unreadableView(path: string): FolderView {
+  return { folder: { path, name: pathSteps(path).at(-1)?.name ?? path }, entries: [], marks: {} };
+}
+
+/**
+ * Whether the list area shows a `files.listFolder` failure. `cancelled` means a
+ * newer request decides, and `invalid-input` is a bug: neither is shown, and
+ * the view stays as it was.
+ */
+function shownFailure(path: string, error: ApiError): boolean {
+  if (error.code === 'invalid-input') console.warn(`files.listFolder(${path}):`, error.message);
+  return error.code !== 'cancelled' && error.code !== 'invalid-input';
+}
+
 interface BrowserState {
   places: SidebarPlace[];
   view: FolderView | null;
   summary: SummaryBar;
+  /**
+   * Why the open folder (`view`) could not be read, shown in place of the list.
+   * Also set, without a view, when main gives no start folder.
+   */
   error: ApiError | null;
   /** Paths of the selected items in the current folder. */
   selectedPaths: string[];
@@ -158,8 +184,25 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
   };
 
   /**
-   * Shows a folder and, once it has loaded, the history that leads to it. A folder
-   * that fails to load leaves the view and the history as they were.
+   * Shows a folder that cannot be read: no items, no selection, and no summary
+   * bar. A summary still on its way, for this folder or the one before, is
+   * dropped, and none is asked for this one.
+   */
+  const showFailure = (path: string, error: ApiError, history?: History): void => {
+    dropSummary();
+    set({
+      view: unreadableView(path),
+      error,
+      selectedPaths: [],
+      summary: { state: 'hidden' },
+      ...history,
+    });
+  };
+
+  /**
+   * Shows a folder and, once it has been read, the history that leads to it. A
+   * folder that cannot be read is opened all the same, with the reason in place
+   * of the list, so the app does not move elsewhere by itself.
    */
   const visit = async (path: string, history: History): Promise<void> => {
     // A slower answer for an earlier folder must not replace the folder opened last.
@@ -167,7 +210,7 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
     const result = await settle(() => loadFolderView(aiFinder(), path));
     if (request !== latestRequest) return;
     if (result.ok) show(result.view, history);
-    else set({ error: result.error });
+    else if (shownFailure(path, result.error)) showFailure(path, result.error, history);
   };
 
   return {
@@ -185,9 +228,11 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
         settle(() => api.files.startFolder()),
       ]);
       if (places.ok) set({ places: places.value });
+      // The sidebar stays empty. `error` is kept for the open folder, so a failed
+      // sidebar does not take the place of the list.
+      else console.warn('files.sidebarPlaces:', places.error.message);
       if (startFolder.ok) await visit(startFolder.value, { backStack: [], forwardStack: [] });
-      const failed = !places.ok ? places : !startFolder.ok ? startFolder : null;
-      if (failed) set({ error: failed.error });
+      else set({ error: startFolder.error });
     },
     openFolder: async (path) => {
       const { view, backStack, forwardStack } = get();
@@ -232,13 +277,8 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
       if (navigation !== latestRequest || reload !== latestReload) return;
       if (get().view?.folder.path !== path) return;
       // A folder that is gone fails with not-found, the same as opening one.
-      if (result.ok) {
-        show(result.view);
-      } else {
-        // The open folder cannot be read now, so it has no summary either.
-        dropSummary();
-        set({ error: result.error, summary: { state: 'hidden' } });
-      }
+      if (result.ok) show(result.view);
+      else if (shownFailure(path, result.error)) showFailure(path, result.error);
     },
   };
 });

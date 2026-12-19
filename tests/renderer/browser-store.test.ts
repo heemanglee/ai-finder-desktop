@@ -114,8 +114,8 @@ describe('browser store', () => {
       ...api,
       files: {
         ...api.files,
-        sidebarPlaces: () =>
-          Promise.reject(new Error("No handler registered for 'files:sidebarPlaces'")),
+        startFolder: () =>
+          Promise.reject(new Error("No handler registered for 'files:startFolder'")),
       },
     };
     vi.stubGlobal('window', { aiFinder: rejecting });
@@ -204,12 +204,13 @@ describe('browser history', () => {
     expect(history().backStack).toEqual(['/홈/ai-finder']);
   });
 
-  it('keeps the folder and the history when a folder fails to open', async () => {
+  it('opens a folder that fails to read, without its items, and records it in the history', async () => {
     await useBrowserStore.getState().openFolder('/홈/없음');
 
     const state = useBrowserStore.getState();
-    expect(current()).toBe('/홈/ai-finder');
-    expect(history()).toEqual({ backStack: [], forwardStack: [] });
+    expect(current()).toBe('/홈/없음');
+    expect(state.view?.entries).toEqual([]);
+    expect(history()).toEqual({ backStack: ['/홈/ai-finder'], forwardStack: [] });
     expect(state.error).toMatchObject({ code: 'not-found' });
   });
 });

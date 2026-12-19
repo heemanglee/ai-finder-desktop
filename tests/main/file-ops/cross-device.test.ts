@@ -1,7 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import {
   type BigIntStats,
+  closeSync,
   existsSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -10,6 +13,7 @@ import {
   symlinkSync,
   utimesSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import type * as FsPromises from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,11 +27,17 @@ import { canTestPermissions, errorOf, TempTree, value } from './helpers';
 // copied, standing in for another app that changes the original while it is
 // being copied. `coarseTimes` makes `lstat` report the given times for paths
 // below a folder, as a disk that keeps times in whole seconds (FAT, HFS+) does.
+// `frozenTimes` makes `lstat` of a path report the modification and change
+// times it had when it was frozen, as NTFS does for a second write within the
+// same time step (AIF-73). `afterRead` runs after each read of a file opened
+// for reading only (the content check) with the path and the bytes read so far.
 const fsHooks = vi.hoisted(() => ({
   crossDevice: false,
   afterCp: undefined as ((source: string) => void) | undefined,
   afterCopyFile: undefined as ((source: string) => void) | undefined,
   coarseTimes: undefined as { below: string; timeMs: number } | undefined,
+  frozenTimes: new Map<string, { mtimeNs: bigint; ctimeNs: bigint }>(),
+  afterRead: undefined as ((path: string, bytesSoFar: number) => void) | undefined,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -46,7 +56,27 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       await actual.copyFile(...args);
       fsHooks.afterCopyFile?.(String(args[0]));
     },
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args);
+      const [path, flags] = args;
+      if (flags !== 'r') return handle;
+      let bytesSoFar = 0;
+      const actualRead = handle.read.bind(handle);
+      const read = async (...readArgs: Parameters<typeof actualRead>) => {
+        const result = await actualRead(...readArgs);
+        bytesSoFar += result.bytesRead;
+        if (result.bytesRead > 0) fsHooks.afterRead?.(String(path), bytesSoFar);
+        return result;
+      };
+      handle.read = read;
+      return handle;
+    },
     lstat: async (path: string, options?: { bigint?: boolean }) => {
+      const frozen = fsHooks.frozenTimes.get(path);
+      if (frozen && options?.bigint) {
+        const stat = await actual.lstat(path, { bigint: true });
+        return Object.assign(Object.create(stat) as BigIntStats, frozen);
+      }
       const coarse = fsHooks.coarseTimes;
       if (!coarse || !path.startsWith(coarse.below)) return actual.lstat(path, options);
       const { timeMs } = coarse;
@@ -98,6 +128,8 @@ afterEach(() => {
   fsHooks.afterCp = undefined;
   fsHooks.afterCopyFile = undefined;
   fsHooks.coarseTimes = undefined;
+  fsHooks.frozenTimes.clear();
+  fsHooks.afterRead = undefined;
   tree.remove();
 });
 
@@ -113,6 +145,12 @@ const permissionIt = it.skipIf(!canTestPermissions);
  * The probe file sits outside the items being moved.
  */
 function editAfterTimeStep(path: string, text: string): void {
+  waitForTimeStep(path);
+  writeFileSync(path, text);
+}
+
+/** Waits until a write made now gets a later modification time than `path` has. */
+function waitForTimeStep(path: string): void {
   const before = statSync(path, { bigint: true }).mtimeNs;
   const probe = tree.path('time-probe');
   const deadline = Date.now() + 1000;
@@ -121,7 +159,16 @@ function editAfterTimeStep(path: string, text: string): void {
     if (statSync(probe, { bigint: true }).mtimeNs > before) break;
     if (Date.now() > deadline) throw new Error('File times did not move on within a second.');
   }
-  writeFileSync(path, text);
+}
+
+/** Overwrites the start of the file in place, keeping its size. */
+function overwriteStart(path: string, text: string): void {
+  const fd = openSync(path, 'r+');
+  try {
+    writeSync(fd, text, 0);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** The text of a file in the original or, when the original is gone, in the copy. */
@@ -356,6 +403,107 @@ describe('FileOps.move across drives', () => {
     expect(existsSync(tree.path('a/docs'))).toBe(false);
   });
 
+  describe('comparing the content before removing the original (AIF-73)', () => {
+    it('keeps an original file edited to the same size right after it was copied, with no wait', async () => {
+      // No wait for the next time step, as another app saving right away would
+      // not. On NTFS the edit usually keeps both times (AIF-60), so only the
+      // content tells it apart; elsewhere the times may tell it too. How often
+      // the times stayed the same is printed, to see whether the case happens.
+      const rounds = 20;
+      let sameTimes = 0;
+      for (let round = 0; round < rounds; round++) {
+        const plan = tree.file(`a/plan-${String(round)}.md`, 'v1');
+        const destination = tree.folder(`b-${String(round)}`);
+        fsHooks.afterCopyFile = (source) => {
+          if (source !== plan) return;
+          const before = statSync(plan, { bigint: true });
+          writeFileSync(plan, 'v2');
+          const after = statSync(plan, { bigint: true });
+          if (before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs) sameTimes++;
+        };
+
+        const error = errorOf(
+          await makeOps().move({ sources: [plan], destinationFolder: destination }),
+        );
+
+        expect(error).toMatchObject({ code: 'internal', path: plan });
+        expect(readFileSync(plan, 'utf8')).toBe('v2');
+        expect(readFileSync(tree.path(`b-${String(round)}/plan-${String(round)}.md`), 'utf8')).toBe(
+          'v1',
+        );
+      }
+      console.log(
+        JSON.stringify({ case: 'AIF-73 same-size edit with no wait', rounds, sameTimes }),
+      );
+    });
+
+    it('keeps an original file whose same-size edit kept both times, as within an NTFS time step', async () => {
+      const plan = tree.file('a/docs/plan.md', 'v1');
+      tree.file('a/docs/other.md', 'other');
+      const destination = tree.folder('b');
+      fsHooks.afterCp = (source) => {
+        if (source !== plan) return;
+        const { mtimeNs, ctimeNs } = statSync(plan, { bigint: true });
+        fsHooks.frozenTimes.set(plan, { mtimeNs, ctimeNs });
+        writeFileSync(plan, 'v2');
+      };
+
+      const error = errorOf(
+        await makeOps().move({ sources: [tree.path('a/docs')], destinationFolder: destination }),
+      );
+
+      expect(error).toMatchObject({ code: 'internal', path: tree.path('a/docs') });
+      expect(error.message).toContain(plan);
+      expect(readFileSync(plan, 'utf8')).toBe('v2');
+      expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('v1');
+      // Files that did not change are in the copy and removed from the original.
+      expect(readFileSync(tree.path('b/docs/other.md'), 'utf8')).toBe('other');
+      expect(existsSync(tree.path('a/docs/other.md'))).toBe(false);
+    });
+
+    it('keeps an original file edited in a part already read while it is read again', async () => {
+      // Larger than one read, so the edit lands between reads of the check.
+      const size = 10 * 1024 * 1024;
+      const plan = tree.file('a/plan.bin', 'a'.repeat(size));
+      const destination = tree.folder('b');
+      let edited = false;
+      fsHooks.afterRead = (path) => {
+        if (path !== plan || edited) return;
+        edited = true;
+        // A later time step, so the times show the edit; the read has passed it.
+        waitForTimeStep(plan);
+        overwriteStart(plan, 'b');
+      };
+
+      const error = errorOf(
+        await makeOps().move({ sources: [plan], destinationFolder: destination }),
+      );
+
+      expect(edited).toBe(true);
+      expect(error).toMatchObject({ code: 'internal', path: plan });
+      expect(readFileSync(plan, 'utf8')).toBe(`b${'a'.repeat(size - 1)}`);
+      expect(readFileSync(tree.path('b/plan.bin'), 'utf8')).toBe('a'.repeat(size));
+    });
+
+    it.skipIf(process.platform !== 'win32')(
+      'keeps the alternate data streams and the hidden attribute of a file on Windows',
+      async () => {
+        const plan = tree.file('a/plan.md', 'plan');
+        writeFileSync(`${plan}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n');
+        expect(spawnSync('attrib', ['+h', plan]).status).toBe(0);
+        const destination = tree.folder('b');
+
+        value(await makeOps().move({ sources: [plan], destinationFolder: destination }));
+
+        const copy = tree.path('b/plan.md');
+        expect(existsSync(plan)).toBe(false);
+        expect(readFileSync(`${copy}:Zone.Identifier`, 'utf8')).toContain('ZoneId=3');
+        const attributes = spawnSync('attrib', [copy], { encoding: 'utf8' }).stdout;
+        expect(attributes.slice(0, attributes.indexOf(copy))).toContain('H');
+      },
+    );
+  });
+
   describe('from a disk that keeps times in whole seconds', () => {
     /** Gives the files of `a` the time `timeMs`, both on disk and as `lstat` reports it. */
     function coarseTimes(timeMs: number, ...files: string[]): void {
@@ -415,6 +563,28 @@ describe('FileOps.move across drives', () => {
       expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('plan');
       expect(existsSync(report)).toBe(false);
       expect(existsSync(tree.path('a/docs'))).toBe(false);
+    });
+
+    it('keeps an original file saved earlier whose same-size edit put the old time back, as FAT allows (AIF-54)', async () => {
+      const plan = tree.file('a/docs/plan.md', 'v1');
+      // Saved a minute ago, so the just-saved rule does not keep it. FAT has no
+      // change time, so the times `lstat` reports are all that is left to compare.
+      const saved = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+      coarseTimes(saved, plan);
+      const destination = tree.folder('b');
+      fsHooks.afterCp = (source) => {
+        if (source !== plan) return;
+        writeFileSync(plan, 'v2');
+        utimesSync(plan, new Date(saved), new Date(saved));
+      };
+
+      const error = errorOf(
+        await makeOps().move({ sources: [tree.path('a/docs')], destinationFolder: destination }),
+      );
+
+      expect(error).toMatchObject({ code: 'internal', path: tree.path('a/docs') });
+      expect(readFileSync(plan, 'utf8')).toBe('v2');
+      expect(readFileSync(tree.path('b/docs/plan.md'), 'utf8')).toBe('v1');
     });
   });
 

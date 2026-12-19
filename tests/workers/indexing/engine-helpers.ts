@@ -41,7 +41,13 @@ export class Harness {
   engine: IndexingEngine;
   private listeners: Listener[] = [];
 
-  constructor(private readonly options: { fs?: FileSystem; confirmationThreshold?: number } = {}) {
+  constructor(
+    private readonly options: {
+      fs?: FileSystem;
+      confirmationThreshold?: number;
+      log?: (message: string) => void;
+    } = {},
+  ) {
     mkdirSync(this.root);
     this.store = this.openStore();
     this.engine = this.createEngine();
@@ -155,6 +161,7 @@ export class Harness {
       ...(this.options.confirmationThreshold === undefined
         ? {}
         : { confirmationThreshold: this.options.confirmationThreshold }),
+      ...(this.options.log ? { log: this.options.log } : {}),
       emit: (event) => {
         this.events.push(event);
         for (const listener of [...this.listeners]) listener(event);
