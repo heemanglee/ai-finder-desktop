@@ -36,8 +36,8 @@ export async function modelsInstalledIn(userDataDir: string): Promise<boolean> {
  * validated with `ipcInput.ask`, and its answer events go only to the window
  * that asked. A conversation id is validated with `ipcInput.conversationId`.
  *
- * `folderSummary` needs no model and is handled in `folder-summary-ipc.ts`.
- * `suggestedQuestions` is another ticket's work and is not handled here yet.
+ * `folderSummary` and `suggestedQuestions` need no model and are handled in
+ * `folder-summary-ipc.ts` and `suggested-questions-ipc.ts`.
  */
 export function registerAssistantIpc(
   ipcMain: AssistantIpcMainLike,

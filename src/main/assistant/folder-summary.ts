@@ -72,6 +72,19 @@ export interface FolderScanOptions {
   signal?: AbortSignal;
   maxEntries?: number;
   readSystemHidden?: SystemHiddenReader;
+  /**
+   * Called for each file the scan sees, with its modification time as the
+   * list shows it. A link to a folder is not a file. Used by the suggested
+   * location questions (AIF-44).
+   */
+  onFile?: (file: ScannedFile) => void;
+}
+
+/** A file seen by the scan. */
+export interface ScannedFile {
+  name: string;
+  path: string;
+  modifiedMs: number;
 }
 
 /** A file seen by the scan, for choosing the most recently changed one. */
@@ -235,6 +248,7 @@ async function scanFolder(
         depth: folder.depth + 1,
       };
       if (isLater(candidate, scan.latest)) scan.latest = candidate;
+      options.onFile?.({ name, path: join(folder.path, name), modifiedMs });
     }
     return next;
   };
@@ -309,30 +323,60 @@ export async function folderSummary(
   requested: string,
   options: FolderScanOptions = {},
 ): Promise<Result<string>> {
+  const opened = await openFolder(requested);
+  if (!opened.ok) return opened;
+  const { path } = opened.value;
+  try {
+    throwIfAborted(options.signal);
+    const scan = await scanOpenedFolder(opened.value, options);
+    throwIfAborted(options.signal);
+    return { ok: true, value: summarySentence(scan) };
+  } catch (error) {
+    if (error instanceof ScanCancelled)
+      return fail('cancelled', `The summary of ${path} was replaced.`, path);
+    return failFromError(error, path);
+  }
+}
+
+/** An opened folder: its normalized path and the items right below it, hidden ones included. */
+export interface OpenedFolder {
+  path: string;
+  entries: Dirent[];
+}
+
+/**
+ * Reads the folder a scan starts from, with `listFolder`'s errors:
+ * `invalid-input` for a relative path or a file, `not-found`,
+ * `access-denied`, `temporarily-unavailable`, or `internal`.
+ */
+export async function openFolder(requested: string): Promise<Result<OpenedFolder>> {
   if (!isAbsolute(requested)) {
     return fail('invalid-input', `${requested} is not an absolute path.`, requested);
   }
   const path = resolve(requested);
-  const cancelled = () => fail('cancelled', `The summary of ${path} was replaced.`, path);
-  let rootEntries: Dirent[];
   try {
     // The opened folder may itself be a link to a folder, which opens like a folder in the list.
     if (!(await stat(path)).isDirectory()) {
       return fail('invalid-input', `${path} is not a folder.`, path);
     }
-    rootEntries = await readdir(path, { withFileTypes: true });
+    return { ok: true, value: { path, entries: await readdir(path, { withFileTypes: true }) } };
   } catch (error) {
     return failFromError(error, path);
   }
-  try {
-    throwIfAborted(options.signal);
-    const [isHidden] = await hiddenRules([path], options.readSystemHidden ?? readSystemHiddenNames);
-    const visible = rootEntries.filter((entry) => isHidden?.(entry.name) !== true);
-    const scan = await scanFolder(path, visible, options);
-    throwIfAborted(options.signal);
-    return { ok: true, value: summarySentence(scan) };
-  } catch (error) {
-    if (error instanceof ScanCancelled) return cancelled();
-    return failFromError(error, path);
-  }
+}
+
+/**
+ * Scans below a folder `openFolder` read, leaving out its hidden items. Throws
+ * when `options.signal` aborts, which only `folderSummary` uses.
+ */
+export async function scanOpenedFolder(
+  opened: OpenedFolder,
+  options: FolderScanOptions = {},
+): Promise<FolderScan> {
+  const [isHidden] = await hiddenRules(
+    [opened.path],
+    options.readSystemHidden ?? readSystemHiddenNames,
+  );
+  const visible = opened.entries.filter((entry) => isHidden?.(entry.name) !== true);
+  return scanFolder(opened.path, visible, options);
 }

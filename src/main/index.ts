@@ -5,6 +5,7 @@ import { modelsInstalledIn, registerAssistantIpc } from './assistant/assistant-i
 import { AssistantService } from './assistant/assistant-service';
 import { Conversations } from './assistant/conversations';
 import { registerFolderSummaryIpc } from './assistant/folder-summary-ipc';
+import { registerSuggestedQuestionsIpc } from './assistant/suggested-questions-ipc';
 import { registerBrowseIpc } from './files/browse-ipc';
 import { registerWatchIpc } from './files/watch-ipc';
 import { IndexingWorker } from './indexing-worker';
@@ -45,6 +46,9 @@ registerAssistantIpc(
 );
 
 registerFolderSummaryIpc(ipcMain);
+registerSuggestedQuestionsIpc(ipcMain, (folder) =>
+  indexingWorker.request({ method: 'folderQuestions', folder }),
+);
 
 registerBrowseIpc(ipcMain, { platform: process.platform, getPath: (name) => app.getPath(name) });
 registerWatchIpc(ipcMain);
