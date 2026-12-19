@@ -13,9 +13,24 @@ export interface FolderView {
   entries: FileEntry[];
   /** The state next to each name, by path. */
   marks: Record<string, ItemSearchState>;
-  /** The summary bar text. Null while it is not ready. */
-  summary: string | null;
 }
+
+/**
+ * The summary bar above the list (MVP spec "요약 바 > 만드는 동안과 실패").
+ * - `waiting`: the sentence for `folder` has been asked for. The bar keeps its
+ *   place with the ✦ and an empty line, so the list does not move.
+ * - `pending`: still waiting after `SUMMARY_PENDING_MS`. The bar says
+ *   "폴더 내용을 살펴보는 중이에요…".
+ * - `shown`: the sentence for `folder`.
+ * - `hidden`: no bar. Before the first folder, and when the summary failed.
+ */
+export type SummaryBar =
+  | { state: 'hidden' }
+  | { state: 'waiting' | 'pending'; folder: string }
+  | { state: 'shown'; folder: string; text: string };
+
+/** How long the bar stays empty before it says it is still looking, so a quick answer does not flicker. */
+export const SUMMARY_PENDING_MS = 300;
 
 /**
  * Preload calls resolve to a Result, but `ipcRenderer.invoke` still rejects when
@@ -31,7 +46,10 @@ async function settle<T extends { ok: boolean }>(
   }
 }
 
-/** Loads a folder's entries, their search states, and its summary through the preload API. */
+/**
+ * Loads a folder's entries and their search states through the preload API.
+ * The summary is asked for separately, after the list is shown.
+ */
 export async function loadFolderView(
   api: AiFinderApi,
   path: string,
@@ -39,20 +57,12 @@ export async function loadFolderView(
   const listing = await api.files.listFolder(path);
   if (!listing.ok) return listing;
   const entries = sortEntries(listing.value.entries);
-  // The ✦ marks and the summary only decorate the list. If main cannot answer them
+  // The ✦ marks only decorate the list. If main cannot answer them
   // (no handler yet, or a failure), the folder still opens without them.
-  const [marks, summary] = await Promise.all([
-    settle(() => api.searchScope.itemStates(entries.map((entry) => entry.path))),
-    settle(() => api.assistant.folderSummary(path)),
-  ]);
+  const marks = await settle(() => api.searchScope.itemStates(entries.map((entry) => entry.path)));
   return {
     ok: true,
-    view: {
-      folder: listing.value.folder,
-      entries,
-      marks: marks.ok ? marks.value : {},
-      summary: summary.ok ? summary.value : null,
-    },
+    view: { folder: listing.value.folder, entries, marks: marks.ok ? marks.value : {} },
   };
 }
 
@@ -65,6 +75,7 @@ export function keepSelected(selected: readonly string[], entries: readonly File
 interface BrowserState {
   places: SidebarPlace[];
   view: FolderView | null;
+  summary: SummaryBar;
   error: ApiError | null;
   /** Paths of the selected items in the current folder. */
   selectedPaths: string[];
@@ -92,6 +103,8 @@ type History = Pick<BrowserState, 'backStack' | 'forwardStack'>;
 
 let latestRequest = 0;
 let latestReload = 0;
+let latestSummary = 0;
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useBrowserStore = create<BrowserState>()((set, get) => {
   /**
@@ -103,6 +116,45 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
     const selectedPaths = keepSelected(get().selectedPaths, view.entries);
     set({ view, error: null, selectedPaths, ...history });
     void settle(() => aiFinder().files.watchFolder(view.folder.path));
+    void askSummary(view.folder.path);
+  };
+
+  /** Stops waiting for any summary, so an answer still on its way is dropped. */
+  const dropSummary = (): void => {
+    latestSummary++;
+    clearTimeout(pendingTimer);
+  };
+
+  /**
+   * Asks main for the summary of the folder just shown. The list does not wait
+   * for it. Reading the same folder again keeps the sentence on screen until the
+   * new one comes, since it rarely changes. Any other folder clears the bar at
+   * once and keeps its place.
+   */
+  const askSummary = async (path: string): Promise<void> => {
+    dropSummary();
+    const request = latestSummary;
+    const current = get().summary;
+    if (current.state !== 'shown' || current.folder !== path) {
+      set({ summary: { state: 'waiting', folder: path } });
+      pendingTimer = setTimeout(() => {
+        if (request === latestSummary) set({ summary: { state: 'pending', folder: path } });
+      }, SUMMARY_PENDING_MS);
+    }
+    const result = await settle(() => aiFinder().assistant.folderSummary(path));
+    // An answer for an earlier request, or for a folder no longer shown, is dropped.
+    if (request !== latestSummary || get().view?.folder.path !== path) return;
+    // `cancelled` means a newer request is on its way. Its answer decides the bar.
+    if (!result.ok && result.error.code === 'cancelled') return;
+    clearTimeout(pendingTimer);
+    // Any failure, or no sentence, hides the bar without a message. It is not asked
+    // again until the folder is opened again or changes.
+    set({
+      summary:
+        result.ok && result.value !== null
+          ? { state: 'shown', folder: path, text: result.value }
+          : { state: 'hidden' },
+    });
   };
 
   /**
@@ -121,6 +173,7 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
   return {
     places: [],
     view: null,
+    summary: { state: 'hidden' },
     error: null,
     selectedPaths: [],
     backStack: [],
@@ -179,8 +232,13 @@ export const useBrowserStore = create<BrowserState>()((set, get) => {
       if (navigation !== latestRequest || reload !== latestReload) return;
       if (get().view?.folder.path !== path) return;
       // A folder that is gone fails with not-found, the same as opening one.
-      if (result.ok) show(result.view);
-      else set({ error: result.error });
+      if (result.ok) {
+        show(result.view);
+      } else {
+        // The open folder cannot be read now, so it has no summary either.
+        dropSummary();
+        set({ error: result.error, summary: { state: 'hidden' } });
+      }
     },
   };
 });
