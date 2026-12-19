@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { FolderWatcher } from '../../src/main/files/folder-watcher';
 import { readSystemHiddenNamesWithDir } from '../../src/main/files/hidden';
@@ -97,6 +98,47 @@ describe.runIf(on)('AIF-60 diagnostics', () => {
       log('drive', round, marks, slow);
     }
   }, 120_000);
+
+  it('deleted watched folder state over time', async () => {
+    for (let round = 0; round < 3; round++) {
+      const root = mkdtempSync(join(tmpdir(), 'aif-diag-'));
+      const folder = join(root, 'watched');
+      mkdirSync(join(folder, 'sub'), { recursive: true });
+      writeFileSync(join(folder, 'before.txt'), 'x');
+      const trace: string[] = [];
+      const start = { at: 0 };
+      const watcher = new FolderWatcher(() =>
+        trace.push(`event@${String(Math.round(now() - start.at))}`),
+      );
+      await watcher.watch(folder);
+      await new Promise((r) => setTimeout(r, 700));
+      start.at = now();
+      let rmError = '';
+      try {
+        await rm(folder, { recursive: true, maxRetries: 5 });
+      } catch (error) {
+        rmError = String(error);
+      }
+      trace.push(`rm-done@${String(Math.round(now() - start.at))} ${rmError}`);
+      let last = '';
+      while (now() - start.at < 4000) {
+        let state: string;
+        try {
+          const st = statSync(folder, { bigint: true });
+          state = `exists ino=${String(st.ino)}`;
+        } catch (error) {
+          state = `stat-error ${String((error as { code?: string }).code)}`;
+        }
+        state += ` watching=${String(watcher.watchedPath !== null)}`;
+        if (state !== last) trace.push(`${state}@${String(Math.round(now() - start.at))}`);
+        last = state;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      log('delete-trace', round, trace);
+      watcher.stop();
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 60_000);
 
   it('folder watcher moved and deleted', async () => {
     for (const kind of ['moved', 'deleted', 'burst'] as const) {

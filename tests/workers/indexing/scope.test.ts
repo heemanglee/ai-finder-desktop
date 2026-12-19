@@ -11,6 +11,7 @@ import {
 } from '../../../src/workers/indexing/file-system';
 import { IndexStore } from '../../../src/workers/indexing/index-store';
 import { Harness } from './engine-helpers';
+import { marker } from '../../diag-marks';
 
 // AIF-34: the search scope entries (include and exclude), the "포함한 항목"
 // list, taking items out, cleaning up deleted included items, and following
@@ -237,12 +238,17 @@ describe('an included item that no longer exists', () => {
   });
 
   it('keeps the item and its index when the folder above it is gone too', async () => {
+    const m = marker();
     const h = open();
+    m('harness');
     h.write('mnt/usb/a.md', '외장 문서');
     await includeAndWait(h, h.path('mnt', 'usb'));
+    m('included');
     renameSync(h.path('mnt'), h.path('mnt-gone'));
+    m('renamed');
 
     const { job } = await refreshAndWait(h);
+    m('refreshed');
 
     expect(h.engine.includedItems()).toEqual([{ path: h.path('mnt', 'usb'), excludedPaths: [] }]);
     expect(h.found('외장')).toEqual([h.path('mnt', 'usb', 'a.md')]);

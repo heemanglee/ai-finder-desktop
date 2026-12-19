@@ -343,10 +343,14 @@ export class IndexingEngine {
 
   private async run(job: Job): Promise<void> {
     const { view, abort } = job;
+    const t0 = performance.now();
+    const marks: string[] = [];
+    const mark = (k: string) => marks.push(`${k}@${String(Math.round(performance.now() - t0))}`);
     try {
       view.status = 'scanning';
       this.emit({ type: 'scan-started', jobId: view.id });
       const plan = await this.scan(job);
+      mark('scanned');
       view.total = plan.process.length;
       view.removed = plan.removed;
       view.other = plan.other;
@@ -377,7 +381,9 @@ export class IndexingEngine {
       for (const doc of plan.process) {
         abort.signal.throwIfAborted();
         await this.processDocument(job, doc);
+        mark('doc');
         await yieldToEventLoop();
+        mark('yield');
       }
       abort.signal.throwIfAborted();
 
@@ -388,9 +394,17 @@ export class IndexingEngine {
         this.store.unstageOutOfScope(view.id);
         indexVersion = this.store.publish(view.id, plan.deletedRoots);
       }
+      mark('published');
+      if (process.env.AIF_DIAG === '1' && performance.now() - t0 > 300)
+        console.log('AIF_DIAG engine-run', JSON.stringify([view.rootPath, marks]));
       this.finish(job, 'done');
       this.emit({ type: 'published', jobId: view.id, indexVersion });
     } catch (error) {
+      if (process.env.AIF_DIAG === '1')
+        console.log(
+          'AIF_DIAG engine-run-error',
+          JSON.stringify([view.rootPath, marks, String(error)]),
+        );
       this.store.discard(view.id);
       this.undoIncludes(job);
       if (abort.signal.aborted) {

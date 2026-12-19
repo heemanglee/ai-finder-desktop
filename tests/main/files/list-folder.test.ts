@@ -8,6 +8,7 @@ import { listFolder } from '../../../src/main/files/list-folder';
 import type { FolderListing } from '../../../src/shared/files';
 import type { Result } from '../../../src/shared/result';
 import { allowListing, denyListing, removeFolder, setAttributes, tempFolder } from './helpers';
+import { marker } from '../../diag-marks';
 
 function listed(result: Result<FolderListing>): FolderListing {
   if (!result.ok)
@@ -94,18 +95,22 @@ describe('listFolder', () => {
   });
 
   it('opens a link to a folder as a folder', async () => {
+    const m = marker();
     await mkdir(join(root, 'target'));
     await writeFile(join(root, 'target', 'inside.txt'), '');
     // A junction needs no administrator rights on Windows.
     await symlink(join(root, 'target'), join(root, 'link'), 'junction');
 
+    m('made');
     const listing = listed(await listFolder(root));
+    m('listed root');
     const link = listing.entries.find((entry) => entry.name === 'link');
     const target = listing.entries.find((entry) => entry.name === 'target');
 
     expect(link?.kind).toBe('folder');
     expect(link?.id).not.toBe(target?.id);
     expect(names(listed(await listFolder(join(root, 'link'))))).toEqual(['inside.txt']);
+    m('listed link');
   });
 
   it('returns not-found for a folder that is gone', async () => {

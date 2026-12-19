@@ -15,7 +15,10 @@ beforeAll(async () => {
 }, 60_000);
 
 afterEach(() => {
+  const t = performance.now();
   h.close();
+  if (process.env.AIF_DIAG === '1')
+    console.log('AIF_DIAG file-id close', Math.round(performance.now() - t));
 });
 
 async function includeAndWait(path: string) {

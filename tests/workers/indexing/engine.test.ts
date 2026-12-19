@@ -5,6 +5,7 @@ import type { IndexEvent } from '../../../src/shared/search-scope';
 import { CONFIRMATION_THRESHOLD, EngineError } from '../../../src/workers/indexing/engine';
 import { nodeFileSystem, type FileSystem } from '../../../src/workers/indexing/file-system';
 import { Harness } from './engine-helpers';
+import { marker } from '../../diag-marks';
 
 const scannedPdf = readFileSync(join(import.meta.dirname, '../../fixtures/pdf/image-only.pdf'));
 
@@ -606,16 +607,21 @@ describe('documents that cannot be read right now', () => {
   });
 
   it('keeps the index of a folder whose drive is disconnected', async () => {
+    const m = marker();
     harness = new Harness();
+    m('harness');
     harness.write('mnt/drive/a.md', '외장 드라이브 문서 하나');
     harness.write('mnt/drive/sub/b.md', '외장 드라이브 문서 둘');
     const drive = harness.path('mnt', 'drive');
     await includeAndWait(drive);
+    m('included');
 
     // The drive disappears with the folder above it, as when it is unplugged.
     // (A folder whose parent is still there counts as deleted, AIF-34.)
     renameSync(harness.path('mnt'), harness.path('unplugged'));
+    m('renamed');
     const { job } = await refreshAndWait();
+    m('refreshed');
 
     expect(scanFinished(job.id)).toMatchObject({ removed: 0 });
     expect(
@@ -629,7 +635,9 @@ describe('documents that cannot be read right now', () => {
     expect(harness.found('드라이브')).toEqual([join(drive, 'a.md'), join(drive, 'sub', 'b.md')]);
 
     renameSync(harness.path('unplugged'), harness.path('mnt'));
+    m('renamed back');
     const back = await refreshAndWait();
+    m('refreshed back');
     expect(scanFinished(back.job.id)).toMatchObject({ total: 0, removed: 0, skipped: [] });
   });
 

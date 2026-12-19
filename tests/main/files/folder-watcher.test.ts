@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FolderWatcher, type WatchFolderFn } from '../../../src/main/files/folder-watcher';
 import type { FolderChange } from '../../../src/shared/files';
 import { removeFolder, tempFolder } from './helpers';
+import { marker } from '../../diag-marks';
 
 /** Waits for a real file system call (stat) to finish while timers are fake. */
 async function until(done: () => boolean, ms = 3000): Promise<void> {
@@ -333,14 +334,18 @@ describe('FolderWatcher on the real file system', () => {
   });
 
   it('merges a burst of changes into one event', async () => {
+    const m = marker();
     await watcher.watch(folder);
     await quiet();
+    m('quiet');
 
     for (let i = 0; i < 20; i++) await writeFile(join(folder, `burst-${String(i)}.txt`), 'x');
+    m('written');
     await vi.waitFor(() => {
       expect(events.length).toBeGreaterThan(0);
     });
     await sleep(700);
+    m(`events ${JSON.stringify(events.map((e) => Math.round(e.at)))}`);
 
     // Writing 20 small files takes well under 300 ms, so they fall in one batch.
     expect(events).toHaveLength(1);
@@ -390,31 +395,41 @@ describe('FolderWatcher on the real file system', () => {
   });
 
   it('sends one event and stops when the watched folder is deleted', async () => {
+    const m = marker();
     await watcher.watch(folder);
     await quiet();
+    m('quiet');
 
     await eventAfter(() => rm(folder, { recursive: true, maxRetries: 5 }));
+    m('event');
     await vi.waitFor(() => {
       expect(watcher.watchedPath).toBeNull();
     });
+    m('stopped');
     // Making the folder again at the same path does not revive the watch.
     await mkdir(folder);
     await writeFile(join(folder, 'again.txt'), 'x');
     await sleep(1500);
+    m('slept');
 
     expect(events.map(({ change }) => change)).toEqual([{ path: folder }]);
   });
 
   it('sends one event and stops when the watched folder is moved', async () => {
+    const m = marker();
     await watcher.watch(folder);
     await quiet();
+    m('quiet');
 
     await eventAfter(() => rename(folder, join(root, 'moved')));
+    m('event');
     await vi.waitFor(() => {
       expect(watcher.watchedPath).toBeNull();
     });
+    m('stopped');
     await writeFile(join(root, 'moved', 'after.txt'), 'x');
     await sleep(1500);
+    m('slept');
 
     expect(events.map(({ change }) => change)).toEqual([{ path: folder }]);
   });
