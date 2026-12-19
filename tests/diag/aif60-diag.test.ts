@@ -11,7 +11,7 @@ import { Harness } from '../workers/indexing/engine-helpers';
 
 const on = process.env.AIF_DIAG === '1';
 const log = (...parts: unknown[]) => {
-  console.log('AIF_DIAG', ...parts);
+  console.log('AIF_DIAG', JSON.stringify(parts));
 };
 const now = () => performance.now();
 
