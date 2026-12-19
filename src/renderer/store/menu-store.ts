@@ -53,7 +53,8 @@ interface MenuState {
   showMenu: (menu: OpenMenu) => void;
   closeMenu: () => void;
   showDialog: (dialog: DialogRequest) => void;
-  closeDialog: () => void;
+  /** Closes the open dialog, or with `id` only if the open one is still that dialog. */
+  closeDialog: (id?: number) => void;
   /** Closes the open dialog if it has the tag, without running its `cancelled`. */
   closeDialogTagged: (tag: string) => void;
 }
@@ -73,8 +74,8 @@ export const useMenuStore = create<MenuState>()((set) => ({
     dialogs += 1;
     set({ dialog: { ...dialog, id: dialogs }, menu: null });
   },
-  closeDialog: () => {
-    set({ dialog: null });
+  closeDialog: (id) => {
+    set((state) => (id === undefined || state.dialog?.id === id ? { dialog: null } : {}));
   },
   closeDialogTagged: (tag) => {
     set((state) =>

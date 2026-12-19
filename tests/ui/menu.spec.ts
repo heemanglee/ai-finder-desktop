@@ -427,6 +427,98 @@ test.describe('failure notice', () => {
     await expect(dialog).toBeHidden();
     await expect(row(page, 'CLAUDE.md')).toHaveCount(1);
   });
+
+  test('keeps the notice a failed 이동 opens from its dialog', async ({ page }) => {
+    await failCall(page, 'move', 'not-found');
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '이동').click();
+    await page.getByRole('button', { name: '확인' }).click();
+    const notice = page.getByRole('dialog');
+    await expect(notice.getByRole('heading', { name: '이동' })).toBeVisible();
+    await expect(notice).toContainText(
+      '항목이나 대상 폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.',
+    );
+    await expect(notice.getByRole('button')).toHaveText(['닫기']);
+    // Still there once the move dialog's close event has come.
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await expect(notice.getByRole('button')).toHaveText(['닫기']);
+    await notice.getByRole('button', { name: '닫기' }).click();
+    await expect(notice).toBeHidden();
+  });
+
+  for (const how of ['escape', 'close'] as const) {
+    test(`reads the list again on ${how === 'escape' ? 'Esc' : '닫기'} even when another dialog opens right after`, async ({
+      page,
+    }) => {
+      // 기본 앱으로 열기 with not-found reads the list again once its notice closes.
+      await failCall(page, 'openWithDefaultApp', 'not-found');
+      await rightClick(page, 'CLAUDE.md');
+      await menuItem(page, '기본 앱으로 열기').click();
+      await expect(page.getByRole('dialog')).toContainText('파일을 찾을 수 없어요.');
+      await page.evaluate(() => {
+        const files = window.aiFinder.files as unknown as Record<
+          string,
+          (...args: unknown[]) => Promise<unknown>
+        >;
+        const listFolder = files.listFolder;
+        if (!listFolder) throw new Error('no files.listFolder');
+        const state = window as unknown as { __reads: number };
+        state.__reads = 0;
+        files.listFolder = (...args: unknown[]) => {
+          state.__reads += 1;
+          return listFolder.call(files, ...args);
+        };
+      });
+
+      // Closes the notice the given way and opens 이름 변경 before the notice's
+      // close event, then reports what is on screen after that event.
+      const after = await page.evaluate(async (way) => {
+        const settle = async () => {
+          for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+        };
+        const notice = document.querySelector<HTMLDialogElement>('dialog#dialog');
+        if (!notice) throw new Error('no notice');
+        if (way === 'escape') {
+          notice.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+          );
+        } else {
+          notice.querySelector<HTMLButtonElement>('button[value="cancel"]')?.click();
+        }
+        const closedAtOnce = !notice.open;
+        const target = [...document.querySelectorAll('tr')].find(
+          (tr) => tr.querySelector('.label')?.textContent === 'AGENTS.md',
+        );
+        if (!target) throw new Error('no AGENTS.md row');
+        const box = target.getBoundingClientRect();
+        target.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: box.x + 90,
+            clientY: box.y + 12,
+          }),
+        );
+        await settle();
+        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+          .find((item) => item.textContent === '이름 변경')
+          ?.click();
+        await settle();
+        const opened = document.querySelector('dialog#dialog') !== notice;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const shown = document.querySelector<HTMLDialogElement>('dialog#dialog');
+        return {
+          closedAtOnce,
+          opened,
+          shown: shown?.open ? shown.querySelector('h2')?.textContent : null,
+          reads: (window as unknown as { __reads: number }).__reads,
+        };
+      }, how);
+
+      expect(after).toEqual({ closedAtOnce: true, opened: true, shown: '이름 변경', reads: 1 });
+      await expect(nameField(page)).toHaveValue('AGENTS.md');
+    });
+  }
 });
 
 test.describe('search scope items', () => {
