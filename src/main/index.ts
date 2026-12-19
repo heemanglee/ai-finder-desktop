@@ -4,6 +4,7 @@ import { localAnswerGenerator } from './assistant/answer-generator';
 import { modelsInstalledIn, registerAssistantIpc } from './assistant/assistant-ipc';
 import { AssistantService } from './assistant/assistant-service';
 import { Conversations } from './assistant/conversations';
+import { registerFolderSummaryIpc } from './assistant/folder-summary-ipc';
 import { registerBrowseIpc } from './files/browse-ipc';
 import { registerWatchIpc } from './files/watch-ipc';
 import { IndexingWorker } from './indexing-worker';
@@ -42,6 +43,8 @@ registerAssistantIpc(
     conversations: new Conversations(indexingWorker),
   }),
 );
+
+registerFolderSummaryIpc(ipcMain);
 
 registerBrowseIpc(ipcMain, { platform: process.platform, getPath: (name) => app.getPath(name) });
 registerWatchIpc(ipcMain);
