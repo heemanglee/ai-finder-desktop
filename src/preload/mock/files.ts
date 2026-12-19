@@ -35,6 +35,9 @@ export class MockFiles {
     const node = this.tree.find(path);
     if (!node) return fail('not-found', `No file at ${path}.`, path);
     if (node.folder) return fail('invalid-input', `${path} is a folder.`, path);
+    if (node.notText) {
+      return fail('not-text', `${path} is not text in UTF-8, UTF-16, or EUC-KR.`, path);
+    }
     return ok({ path, text: node.body, modifiedAt: node.modifiedAt });
   }
 
@@ -42,14 +45,17 @@ export class MockFiles {
    * The rules of main's `files.preview`: the first 4,096 bytes of a text file,
    * without a character cut off at the end, the sample's thumbnail of an image
    * or a PDF, and `none` for other files. Images and PDFs without a thumbnail
-   * give `none`, as main does when the OS makes none.
+   * give `none`, as main does when the OS makes none. A file that is not text
+   * gives `none` too, as main gives it where `readText` would return `not-text`.
    */
   preview(path: string): Result<FilePreview> {
     const node = this.tree.find(path);
     if (!node) return fail('not-found', `No file at ${path}.`, path);
     if (node.folder) return fail('invalid-input', `${path} is a folder.`, path);
     if (node.thumbnail) return ok({ kind: 'image', dataUrl: node.thumbnail });
-    if (!PREVIEW_TEXT_EXTENSIONS.has(extensionOf(node.name))) return ok({ kind: 'none' });
+    if (node.notText || !PREVIEW_TEXT_EXTENSIONS.has(extensionOf(node.name))) {
+      return ok({ kind: 'none' });
+    }
     const start = new TextEncoder().encode(node.body).subarray(0, PREVIEW_TEXT_BYTES);
     return ok({ kind: 'text', text: new TextDecoder().decode(start, { stream: true }) });
   }
@@ -58,7 +64,8 @@ export class MockFiles {
     const node = this.tree.find(file.path);
     if (!node) return fail('not-found', `No file at ${file.path}.`, file.path);
     if (node.folder) return fail('invalid-input', `${file.path} is a folder.`, file.path);
-    if (node.modifiedAt !== file.modifiedAt) {
+    // Main refuses a save of a file that does not decode as `modified-on-disk`, never `not-text`.
+    if (node.modifiedAt !== file.modifiedAt || node.notText) {
       return fail('modified-on-disk', `${file.path} changed on disk after it was read.`, file.path);
     }
     const changed = node.body !== file.text;
@@ -180,7 +187,9 @@ export class MockFiles {
     const copy = source.folder
       ? this.tree.addFolder(parent, name, source.modifiedAt)
       : this.tree.addFile(parent, name, source.size, source.modifiedAt, source.body);
+    // Main copies the bytes as they are, so what they hold goes with the copy.
     if (source.thumbnail) copy.thumbnail = source.thumbnail;
+    if (source.notText) copy.notText = true;
     for (const child of this.tree.children(source.id)) this.copyNode(child, copy.id, child.name);
     return copy;
   }

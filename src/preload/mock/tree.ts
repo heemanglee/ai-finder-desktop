@@ -24,6 +24,12 @@ export interface MockNode {
    */
   locked?: boolean;
   /**
+   * Bytes that are not text in UTF-8, UTF-16, or EUC-KR (a binary file, or
+   * another encoding such as Shift_JIS) behind a text extension. `readText`
+   * returns `not-text` for it and `preview` returns `none`, as main does.
+   */
+  notText?: boolean;
+  /**
    * The PNG data URL `files.preview` gives for an image or a PDF. The real app
    * asks the OS for a thumbnail. Sample files without one give `none`.
    */

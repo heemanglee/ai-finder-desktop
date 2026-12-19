@@ -137,6 +137,10 @@ export function createSample(): Sample {
     '2026-11-20',
     '부서별 회의록과 보고서를 연도별로 모아 둔 보관함이다.',
   );
+  // Not text behind a text extension (Shift_JIS bytes), for readText's not-text. No reference
+  // image lists this folder, and .html is not a searched document, so it adds no document to the
+  // large folder confirmation.
+  file(archive.id, '회의록 서식.html', 3, '2026-11-20').notText = true;
   const trash = folder(null, '휴지통');
 
   return {
