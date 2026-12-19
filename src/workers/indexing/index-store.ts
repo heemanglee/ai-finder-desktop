@@ -392,6 +392,38 @@ export class IndexStore {
       .all(target, prefix, prefix) as LiveFile[];
   }
 
+  /** Whether a published file is at `path`. */
+  hasLiveFileAt(path: string): boolean {
+    return (
+      this.db.prepare('SELECT 1 FROM files WHERE path = ?').get(this.trimSeparator(path)) !==
+      undefined
+    );
+  }
+
+  /**
+   * Whether a published file is anywhere below the folder. Paths below it are
+   * the ones from `folder/` up to, not including, `folder` followed by the
+   * character after the separator (`0` after `/`, `]` after `\`), so the
+   * unique index on `files.path` answers it without reading every file.
+   */
+  hasLiveFileUnder(folder: string): boolean {
+    const prefix = this.folderPrefix(this.trimSeparator(folder));
+    const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+    return (
+      this.db
+        .prepare('SELECT 1 FROM files WHERE path >= ? AND path < ? LIMIT 1')
+        .get(prefix, end) !== undefined
+    );
+  }
+
+  /** Why the published version could not index the document at `path`, if it has a skip record. */
+  skipReasonAt(path: string): string | undefined {
+    const row = this.db
+      .prepare('SELECT reason FROM skipped_files WHERE path = ?')
+      .get(this.trimSeparator(path)) as { reason: string } | undefined;
+    return row?.reason;
+  }
+
   skipRecord(fileKey: string): SkipRecord | undefined {
     return this.db
       .prepare(`SELECT ${SKIP_COLUMNS} FROM skipped_files WHERE file_key = ?`)

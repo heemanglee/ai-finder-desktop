@@ -47,6 +47,8 @@ const itemName = z
 export const ipcInput = {
   path,
   paths: z.array(path).min(1),
+  /** `searchScope.itemStates`: an empty folder asks for no marks, which the mock answers with `{}`. */
+  markPaths: z.array(path),
   rename: z.tuple([path, itemName]),
   createFolder: z.tuple([path, itemName]),
   transfer: z.object({ sources: z.array(path).min(1), destinationFolder: path }),

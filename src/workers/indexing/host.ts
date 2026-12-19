@@ -124,6 +124,8 @@ async function call(context: CallContext, request: WorkerCall): Promise<Result<u
         return { ok: true, value: engine.fileChanged(request.change) };
       case 'refresh':
         return { ok: true, value: engine.refresh() };
+      case 'itemStates':
+        return { ok: true, value: engine.itemStates(request.items) };
       case 'cancelJob':
         engine.cancel(request.jobId);
         return { ok: true, value: null };

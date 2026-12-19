@@ -3,8 +3,10 @@ import type { z } from 'zod';
 import { IPC } from '../shared/ipc-channels';
 import { ipcInput } from '../shared/ipc-schemas';
 import type { Result } from '../shared/result';
-import type { IndexEvent, IndexJob } from '../shared/search-scope';
+import type { IndexEvent, IndexJob, ItemSearchState } from '../shared/search-scope';
 import { isInTrash } from '../shared/trash';
+import type { MarkedItem } from '../workers/indexing/protocol';
+import { itemKindAt } from './files/list-folder';
 import type { IndexingWorker } from './indexing-worker';
 import { JobMirror } from './job-mirror';
 import { setScopeUpdateHandler } from './scope-updates';
@@ -28,7 +30,7 @@ function invalid(error: z.ZodError): Result<never> {
 
 /**
  * Handles `window.aiFinder.searchScope` calls (include, exclude, refresh,
- * cancelJob, confirmJob, jobs, includedItems) and forwards the worker's
+ * cancelJob, confirmJob, jobs, includedItems, itemStates) and forwards the worker's
  * progress events to every window. Main only validates input and relays: the
  * scope entries, scanning, text extraction, and embedding live in the worker
  * process. Changes the app makes to files reach the worker through
@@ -140,6 +142,37 @@ export function registerSearchScopeIpc(
   });
 
   ipcMain.handle(IPC.searchScope.jobs, () => ({ ok: true, value: mirror.jobs() }));
+
+  // The marks next to names. Main checks each item on disk the way the file
+  // list does, so a link to a folder is marked as a folder; an item it cannot
+  // find is unmarked (`null`), as in the mock. The worker, which owns the jobs
+  // and the published index, marks the rest. The reply uses the paths as the
+  // renderer sent them, before `ipcInput.path` normalized them.
+  ipcMain.handle(IPC.searchScope.itemStates, async (_event, paths) => {
+    const parsed = ipcInput.markPaths.safeParse(paths);
+    if (!parsed.success) return invalid(parsed.error);
+    const requested = paths as string[];
+    const kinds = await Promise.all(
+      parsed.data.map((path) => itemKindAt(path).catch(() => undefined)),
+    );
+    const items: MarkedItem[] = [];
+    parsed.data.forEach((path, index) => {
+      const kind = kinds[index];
+      if (kind) items.push({ path, folder: kind === 'folder' });
+    });
+    let marks: Record<string, ItemSearchState> = {};
+    if (items.length > 0) {
+      const result = await worker.request({ method: 'itemStates', items });
+      if (!result.ok) return result;
+      marks = result.value;
+    }
+    const states: Record<string, ItemSearchState> = {};
+    parsed.data.forEach((path, index) => {
+      const key = requested[index];
+      if (key !== undefined) states[key] = kinds[index] ? (marks[path] ?? null) : null;
+    });
+    return { ok: true, value: states };
+  });
 
   return mirror;
 }
