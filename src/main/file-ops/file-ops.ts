@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
 import {
   access,
@@ -481,12 +482,12 @@ async function recordOriginal(path: string): Promise<RecordedOriginal> {
 /**
  * Removes the original of a finished cross-drive copy, going by what the copy
  * holds. An item is removed only while it is unchanged since it was recorded
- * and still matches its copy: a file of the same size and modification time, a
- * link to the same target, or a real folder, never a link to one, which is
- * walked and removed once empty. An item that differs, or a folder that gained
- * an item, is kept and the walk goes on, so the original ends up holding only
- * what changed. Then it fails with `OriginalChangedError`. Any other error
- * stops the walk at once.
+ * and still matches its copy: a file of the same size, modification time, and
+ * content, a link to the same target, or a real folder, never a link to one,
+ * which is walked and removed once empty. An item that differs, or a folder
+ * that gained an item, is kept and the walk goes on, so the original ends up
+ * holding only what changed. Then it fails with `OriginalChangedError`. Any
+ * other error stops the walk at once.
  */
 async function removeCopiedOriginal(
   original: string,
@@ -516,7 +517,8 @@ async function removeIfCopied(
   }
   if (
     !unchangedSince(recorded.items.get(original), current, recorded.startedNs) ||
-    !(await matchesCopy(original, current, copy, copied))
+    !(await matchesCopy(original, current, copy, copied)) ||
+    (copied.isFile() && !(await sameContentAsCopy(original, copy, recorded)))
   ) {
     changed.push(original);
     return false;
@@ -550,7 +552,10 @@ async function removeIfCopied(
  * and, unless it is a folder, of the same size, modification time, and change
  * time. A write changes the change time (`ctime`: the inode change time on
  * macOS, NTFS `ChangeTime` on Windows), and no app can set it back, so an edit
- * to the same size that also put the modification time back is caught.
+ * to the same size that also put the modification time back is caught when
+ * it lands in a later time step. Times only move in steps, though (about 0.3
+ * to 2 ms on NTFS in CI, AIF-73), so a second write within the step of the
+ * recording keeps both times; `sameContentAsCopy` catches that edit for files.
  * Comparing the item with itself on its own disk needs no clock and no
  * tolerance. A folder's own times change as its items are removed, so a folder
  * is judged by its items.
@@ -595,6 +600,51 @@ async function matchesCopy(
   if (copied.isSymbolicLink()) return (await readlink(original)) === (await readlink(copy));
   const apart = current.mtimeNs - copied.mtimeNs;
   return current.size === copied.size && (apart < 0n ? -apart : apart) <= TIME_STEP_NS;
+}
+
+/**
+ * Whether the original file still holds what was copied, checked right before
+ * it is removed and after its `lstat` matched the record. Times alone miss an
+ * edit of the same size made within the time step of the recording, and FAT
+ * has no change time at all (AIF-73, AIF-54), so the original is read again
+ * and its SHA-256 compared with the copy's. Reading takes a while for a large
+ * file, and an edit to a part already read would be missed, so `lstat` is
+ * compared with the record once more after reading.
+ *
+ * The copy is made by the OS (`copyFile`), not by a stream that could hash
+ * what it reads, because `CopyFileW` on Windows also carries the file
+ * attributes (hidden, read-only) and alternate data streams such as the
+ * downloaded-from-the-internet mark. So the copy is read here as well, at the
+ * same time as the original, as they are on different drives.
+ */
+async function sameContentAsCopy(
+  original: string,
+  copy: string,
+  recorded: RecordedOriginal,
+): Promise<boolean> {
+  const [now, copied] = await Promise.all([hashFile(original), hashFile(copy)]);
+  if (now !== copied) return false;
+  const after = await lstat(original, { bigint: true });
+  return unchangedSince(recorded.items.get(original), after, recorded.startedNs);
+}
+
+const HASH_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/** The SHA-256 of the file's bytes, read from start to end. */
+async function hashFile(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  const handle = await open(path, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, HASH_CHUNK_BYTES, null);
+      if (bytesRead === 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    await handle.close();
+  }
+  return hash.digest('hex');
 }
 
 function kindOf(stat: BigIntStats): 'folder' | 'link' | 'file' | 'other' {
