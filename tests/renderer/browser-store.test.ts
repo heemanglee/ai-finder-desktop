@@ -6,8 +6,10 @@ import type { AiFinderApi } from '../../src/shared/api';
 const ok = <T>(value: T) => Promise.resolve({ ok: true, value } as const);
 
 describe('loadFolderView with the mock preload', () => {
-  it('loads the prototype first screen: sorted entries, ✦ marks, and the summary', async () => {
-    const result = await loadFolderView(createMockApi(), '/홈/ai-finder');
+  it('loads the prototype first screen: sorted entries and ✦ marks, without the summary', async () => {
+    const api = createMockApi();
+    const folderSummary = vi.spyOn(api.assistant, 'folderSummary');
+    const result = await loadFolderView(api, '/홈/ai-finder');
     if (!result.ok) throw new Error(result.error.message);
     const { view } = result;
 
@@ -20,17 +22,17 @@ describe('loadFolderView with the mock preload', () => {
       'README.md',
     ]);
     expect(Object.values(view.marks)).toEqual(Array(5).fill({ state: 'indexed' }));
-    expect(view.summary).toMatch(/^desktop · tests · src .* 폴더에 걸쳐 README, AGENTS, CLAUDE, /);
+    // The list does not wait for the summary: the store asks for it after showing the list.
+    expect(folderSummary).not.toHaveBeenCalled();
   });
 
-  it('opens the folder without marks or summary when main does not answer them', async () => {
+  it('opens the folder without marks when main does not answer them', async () => {
     const api = createMockApi();
     const noHandler = (channel: string) => () =>
       Promise.reject(new Error(`No handler registered for '${channel}'`));
     const partial: AiFinderApi = {
       ...api,
       searchScope: { ...api.searchScope, itemStates: noHandler('searchScope:itemStates') },
-      assistant: { ...api.assistant, folderSummary: noHandler('assistant:folderSummary') },
     };
 
     const result = await loadFolderView(partial, '/홈/ai-finder');
@@ -38,7 +40,6 @@ describe('loadFolderView with the mock preload', () => {
 
     expect(result.view.entries).toHaveLength(5);
     expect(result.view.marks).toEqual({});
-    expect(result.view.summary).toBeNull();
   });
 
   it('returns the error of a folder that does not exist', async () => {
