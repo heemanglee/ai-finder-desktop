@@ -295,13 +295,13 @@ describe('mock preload assistant', () => {
       error: { code: 'model-not-installed' },
     });
     value(await api.models.install());
+    // The download simulation ends after 10 seconds.
+    await vi.advanceTimersByTimeAsync(10_000);
 
-    expect(statuses).toEqual([
-      {
-        embedding: { state: 'ready', totalBytes: 634_554_272 },
-        answer: { state: 'ready', totalBytes: 3_032_091_584 },
-      },
-    ]);
+    expect(statuses.at(-1)).toEqual({
+      embedding: { state: 'ready', totalBytes: 634_554_272 },
+      answer: { state: 'ready', totalBytes: 3_032_091_584 },
+    });
     expect((await api.assistant.ask(request)).ok).toBe(true);
   });
 
@@ -327,6 +327,7 @@ describe('mock preload assistant', () => {
     expect((await api.searchScope.exclude(PROJECT)).ok).toBe(true);
 
     value(await api.models.install());
+    await vi.advanceTimersByTimeAsync(10_000);
     expect((await api.searchScope.refresh()).ok).toBe(true);
   });
 

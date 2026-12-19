@@ -31,19 +31,23 @@ const history = () => ({ backStack: state().backStack, forwardStack: state().for
 
 describe('folderFailure', () => {
   it.each([
-    ['not-found', { title: NOT_FOUND, help: null, retry: false }],
-    ['access-denied', { title: DENIED, help: ACCESS_HELP, retry: false }],
-    ['temporarily-unavailable', { title: UNAVAILABLE, help: UNAVAILABLE_HELP, retry: true }],
-    ['internal', { title: '폴더를 열지 못했어요.', help: null, retry: false }],
+    ['not-found', { title: NOT_FOUND, help: null, retry: false, settings: false }],
+    ['access-denied', { title: DENIED, help: ACCESS_HELP, retry: false, settings: true }],
+    [
+      'temporarily-unavailable',
+      { title: UNAVAILABLE, help: UNAVAILABLE_HELP, retry: true, settings: false },
+    ],
+    ['internal', { title: '폴더를 열지 못했어요.', help: null, retry: false, settings: false }],
   ] as const)('says why for %s on macOS', (code, failure) => {
     expect(folderFailure(code, 'darwin')).toEqual(failure);
   });
 
-  it('leaves the Full Disk Access line out on Windows, which has no such setting', () => {
+  it('leaves the Full Disk Access line and 설정 열기 out on Windows, which has no such setting', () => {
     expect(folderFailure('access-denied', 'win32')).toEqual({
       title: DENIED,
       help: null,
       retry: false,
+      settings: false,
     });
     expect(folderFailure('temporarily-unavailable', 'win32')).toMatchObject({
       help: UNAVAILABLE_HELP,
@@ -287,6 +291,21 @@ describe('a folder that cannot be read', () => {
       mock.failListing(code);
       await state().folderChanged(PROJECT);
       expect(notice()).not.toContain('다시 시도');
+    }
+  });
+
+  it('offers the access line and 설정 열기 for access-denied on macOS', async () => {
+    await startWith();
+    mock.failListing('access-denied');
+    await state().folderChanged(PROJECT);
+
+    expect(notice()).toContain(
+      `<p id="empty"><span class="empty-title">${DENIED}</span><span class="empty-help">${ACCESS_HELP}</span><button type="button" class="empty-action">설정 열기</button></p>`,
+    );
+    for (const code of ['not-found', 'temporarily-unavailable', 'internal'] as const) {
+      mock.failListing(code);
+      await state().folderChanged(PROJECT);
+      expect(notice()).not.toContain('설정 열기');
     }
   });
 

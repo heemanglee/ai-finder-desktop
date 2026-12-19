@@ -11,6 +11,9 @@ import type { ApiErrorCode, Result } from '../../src/shared/result';
 // The menu commands with the mock preload, failing on purpose, to see which
 // dialog or notice each failure leaves (MVP spec "파일 작업 화면", AIF-20).
 
+const ACCESS_HELP =
+  'macOS가 막은 항목이라면 시스템 설정의 ‘전체 디스크 접근 권한’에서 AI Finder를 켜 주세요.';
+
 const fail = (code: ApiErrorCode): Promise<Result<never>> =>
   Promise.resolve({ ok: false, error: { code, message: code } });
 
@@ -79,7 +82,26 @@ describe('copy and move', () => {
     expect(moved.ok && moved.value.entries.map((item) => item.name)).toContain('CLAUDE.md');
   });
 
-  it('keeps the dialog open with the text under the list when the copy fails', async () => {
+  it('keeps the dialog open with the text and 설정 열기 when the copy is refused on macOS', async () => {
+    api.files.copy = () => fail('access-denied');
+    await press('CLAUDE.md', '복사');
+    await vi.waitFor(() => {
+      expect(dialog()?.kind).toBe('folder');
+    });
+    const request = dialog();
+    if (request?.kind !== 'folder') throw new Error('no folder dialog');
+
+    await expect(request.submit('/홈')).resolves.toEqual({
+      text: '이 위치에서 작업할 수 있는 권한이 없어요.',
+      settings: true,
+    });
+    expect(dialog()?.id).toBe(request.id);
+  });
+
+  it('keeps the text under the list without 설정 열기 on Windows', async () => {
+    api = createMockApi({ platform: 'win32' });
+    vi.stubGlobal('window', { aiFinder: api });
+    await useBrowserStore.getState().start();
     api.files.copy = () => fail('access-denied');
     await press('CLAUDE.md', '복사');
     await vi.waitFor(() => {
@@ -89,7 +111,6 @@ describe('copy and move', () => {
     if (request?.kind !== 'folder') throw new Error('no folder dialog');
 
     await expect(request.submit('/홈')).resolves.toBe('이 위치에서 작업할 수 있는 권한이 없어요.');
-    expect(dialog()?.id).toBe(request.id);
   });
 
   it('replaces the dialog with a notice titled 이동 when the item is gone', async () => {
@@ -133,17 +154,66 @@ describe('rename', () => {
 });
 
 describe('operations without a dialog', () => {
-  it('shows a notice titled 휴지통으로 이동 when the trash refuses', async () => {
+  it('shows a notice titled 휴지통으로 이동 with the fix and 설정 열기 when the trash refuses on macOS', async () => {
     api.files.trash = () => fail('access-denied');
+    const settings = vi.spyOn(api.system, 'openAccessSettings');
     await press('CLAUDE.md', '휴지통으로 이동');
 
     await vi.waitFor(() => {
       expect(dialog()).toMatchObject({
         kind: 'notice',
         title: '휴지통으로 이동',
-        text: '휴지통으로 이동할 수 있는 권한이 없어요.',
+        text: ['휴지통으로 이동할 수 있는 권한이 없어요.', ACCESS_HELP],
+        action: { label: '설정 열기' },
       });
     });
+    const request = dialog();
+    if (request?.kind !== 'notice') throw new Error('no notice');
+    request.action?.run();
+    expect(settings).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the permission notice with only 닫기 on Windows', async () => {
+    api = createMockApi({ platform: 'win32' });
+    vi.stubGlobal('window', { aiFinder: api });
+    await useBrowserStore.getState().start();
+    api.files.trash = () => fail('access-denied');
+    await press('CLAUDE.md', '휴지통으로 이동');
+
+    await vi.waitFor(() => {
+      expect(dialog()?.kind).toBe('notice');
+    });
+    const request = dialog();
+    if (request?.kind !== 'notice') throw new Error('no notice');
+    expect(request.text).toBe('휴지통으로 이동할 수 있는 권한이 없어요.');
+    expect(request.action).toBeUndefined();
+  });
+
+  it('adds 설정 열기 to a refused 기본 앱으로 열기 on macOS', async () => {
+    api.files.openWithDefaultApp = () => fail('access-denied');
+    await press('CLAUDE.md', '기본 앱으로 열기');
+
+    await vi.waitFor(() => {
+      expect(dialog()).toMatchObject({
+        kind: 'notice',
+        title: '기본 앱으로 열기',
+        text: ['이 파일을 열 수 있는 권한이 없어요.', ACCESS_HELP],
+        action: { label: '설정 열기' },
+      });
+    });
+  });
+
+  it('shows no 설정 열기 for a failure other than access-denied', async () => {
+    api.files.trash = () => fail('temporarily-unavailable');
+    await press('CLAUDE.md', '휴지통으로 이동');
+
+    await vi.waitFor(() => {
+      expect(dialog()?.kind).toBe('notice');
+    });
+    const request = dialog();
+    if (request?.kind !== 'notice') throw new Error('no notice');
+    expect(request.text).toBe('지금은 휴지통으로 이동할 수 없어요.');
+    expect(request.action).toBeUndefined();
   });
 
   it('reads the list again without a notice when the item is already gone', async () => {

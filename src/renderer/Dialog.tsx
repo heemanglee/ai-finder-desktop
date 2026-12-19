@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
-import { useMenuStore, type DialogRequest } from './store/menu-store';
+import { SettingsButton } from './access-settings';
+import { useMenuStore, type DialogRequest, type SettingsLine } from './store/menu-store';
 
 /**
  * The dialog of the menus (`#dialog` in the prototype): a native modal
@@ -27,8 +28,9 @@ function DialogWindow({ request }: { request: DialogRequest }) {
   const field = useRef<HTMLInputElement & HTMLSelectElement>(null);
   const okButton = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
-  // A confirm dialog has no field: its failure shows under the text.
-  const [failure, setFailure] = useState('');
+  // A confirm dialog has no field: its failure shows under the text. So does a
+  // permission failure with "설정 열기" in any dialog, which a field could not hold.
+  const [failure, setFailure] = useState<string | SettingsLine>('');
 
   // The last failure stays on the field as its validity message, and a field with one
   // fails the browser's form check, which would stop the submit before onSubmit runs.
@@ -60,9 +62,16 @@ function DialogWindow({ request }: { request: DialogRequest }) {
       setBusy(false);
       if (message === null) {
         ref.current?.close('ok');
+        // Run in the same task as closing: the close event comes a task later,
+        // when the next input may already have reached the window.
+        if (request.kind === 'notice') request.action?.run();
         return;
       }
-      if (request.kind === 'confirm') setFailure(message);
+      if (typeof message !== 'string') {
+        setFailure(message);
+        return;
+      }
+      setFailure(request.kind === 'confirm' ? message : '');
       const input = field.current;
       if (input && message) {
         input.setCustomValidity(message);
@@ -100,6 +109,7 @@ function DialogWindow({ request }: { request: DialogRequest }) {
               defaultValue={request.value}
               onInput={(event) => {
                 event.currentTarget.setCustomValidity('');
+                setFailure('');
               }}
             />
           )}
@@ -109,6 +119,7 @@ function DialogWindow({ request }: { request: DialogRequest }) {
               aria-label="대상 폴더"
               onChange={(event) => {
                 event.currentTarget.setCustomValidity('');
+                setFailure('');
               }}
             >
               {request.options.map((option) => (
@@ -118,10 +129,18 @@ function DialogWindow({ request }: { request: DialogRequest }) {
               ))}
             </select>
           )}
-          {(request.kind === 'confirm' || request.kind === 'notice') && <p>{request.text}</p>}
+          {request.kind === 'confirm' && <p>{request.text}</p>}
+          {request.kind === 'notice' && <NoticeText text={request.text} />}
           {failure && (
             <p className="dialog-error" role="alert">
-              {failure}
+              {typeof failure === 'string' ? (
+                failure
+              ) : (
+                <>
+                  {failure.text}
+                  <SettingsButton />
+                </>
+              )}
             </p>
           )}
         </div>
@@ -129,9 +148,9 @@ function DialogWindow({ request }: { request: DialogRequest }) {
           <button value="cancel" formNoValidate>
             {request.kind === 'notice' ? '닫기' : '취소'}
           </button>
-          {request.kind !== 'notice' && (
+          {okLabel(request) !== null && (
             <button id="ok" ref={okButton} value="ok" className="primary" onClick={clearFailure}>
-              {(request.kind === 'confirm' && request.okLabel) || '확인'}
+              {okLabel(request)}
             </button>
           )}
         </div>
@@ -140,8 +159,26 @@ function DialogWindow({ request }: { request: DialogRequest }) {
   );
 }
 
+/** One paragraph, or several in a box as the prototype's `paragraphs`. */
+function NoticeText({ text }: { text: string | string[] }) {
+  if (typeof text === 'string') return <p>{text}</p>;
+  return (
+    <div>
+      {text.map((paragraph) => (
+        <p key={paragraph}>{paragraph}</p>
+      ))}
+    </div>
+  );
+}
+
+/** The blue button's label, or null for a notice with only 닫기. */
+function okLabel(request: DialogRequest): string | null {
+  if (request.kind === 'notice') return request.action?.label ?? null;
+  return (request.kind === 'confirm' && request.okLabel) || '확인';
+}
+
 /** Runs the request's operation with the field's value. Names are sent without surrounding spaces. */
-function submit(request: DialogRequest, value: string): Promise<string | null> {
+function submit(request: DialogRequest, value: string): Promise<string | SettingsLine | null> {
   if (request.kind === 'name') return request.submit(value.trim());
   if (request.kind === 'folder') return request.submit(value);
   if (request.kind === 'notice') return Promise.resolve(null);

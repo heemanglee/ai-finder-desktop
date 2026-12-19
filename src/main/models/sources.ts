@@ -1,4 +1,4 @@
-import type { ModelName } from '../../shared/assistant';
+import { MODEL_FILE_BYTES, type ModelName } from '../../shared/assistant';
 import { ANSWER_MODEL_FILE, EMBEDDING_MODEL_FILE } from '../../workers/indexing/model-files';
 
 /** Where one model file comes from, and what it must hash to. */
@@ -45,7 +45,7 @@ export const MODEL_SOURCES: readonly ModelSource[] = [
       'KURE-v1-Q8_0.gguf',
     ),
     sha256: '055cd596a1c1001fbe44cb4813b007396bc6e93b9fdfa7ce5004e92c03e96a3d',
-    size: 634_554_272,
+    size: MODEL_FILE_BYTES.embedding,
   },
   {
     name: 'answer',
@@ -56,6 +56,6 @@ export const MODEL_SOURCES: readonly ModelSource[] = [
       'Qwen3.5-4B-Q4_K_M.gguf',
     ),
     sha256: '217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14',
-    size: 3_032_091_584,
+    size: MODEL_FILE_BYTES.answer,
   },
 ];

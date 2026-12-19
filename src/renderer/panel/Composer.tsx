@@ -10,9 +10,18 @@ const QUERY_MAX_HEIGHT = 110;
 /**
  * The question box with the attached items above it. Enter sends, Shift+Enter
  * starts a new line, and Enter while a Korean syllable is being composed does
- * not send. The send button is off while the box is empty or an answer is on its way.
+ * not send. The send button is off while the box is empty or an answer is on its way,
+ * and both are off until the models are downloaded (asking would fail with
+ * `model-not-installed`).
  */
-export function Composer({ queryRef }: { queryRef: RefObject<HTMLTextAreaElement | null> }) {
+export function Composer({
+  queryRef,
+  modelsReady,
+}: {
+  queryRef: RefObject<HTMLTextAreaElement | null>;
+  /** Before the models are downloaded the box and the send button are off. */
+  modelsReady: boolean;
+}) {
   const draft = useAssistantStore((state) => state.draft);
   const attachments = useAssistantStore((state) => state.attachments);
   const busy = useAssistantStore((state) => state.busy);
@@ -65,7 +74,10 @@ export function Composer({ queryRef }: { queryRef: RefObject<HTMLTextAreaElement
           ref={queryRef}
           rows={1}
           aria-label="폴더에 대한 질문"
-          placeholder="무엇이든 물어보세요…"
+          placeholder={
+            modelsReady ? '무엇이든 물어보세요…' : '모델을 내려받은 뒤에 물어볼 수 있어요'
+          }
+          disabled={!modelsReady}
           value={draft}
           onChange={(event) => {
             setDraft(event.target.value);
@@ -81,7 +93,7 @@ export function Composer({ queryRef }: { queryRef: RefObject<HTMLTextAreaElement
           className="send"
           aria-label="전송"
           title="전송 (Enter)"
-          disabled={busy || !draft.trim()}
+          disabled={busy || !modelsReady || !draft.trim()}
         >
           <Icon name="arrow-up" />
         </button>

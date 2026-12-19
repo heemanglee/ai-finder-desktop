@@ -1260,6 +1260,10 @@ aside {
 .index-notice .job-bar {
   margin: 0;
 }
+/* 모델 내려받기가 멈추면 막대를 취소된 작업처럼 회색으로 둔다(AIF-36). */
+.model-bar.stopped span {
+  background: var(--color-text-tertiary);
+}
 
 #thread {
   flex: 1;
@@ -1939,4 +1943,28 @@ aside {
   max-height: 100%;
   border-radius: var(--radius-small);
   box-shadow: var(--shadow-card);
+}
+
+/*
+ * Not in the prototype, which has no reference image for it: "설정 열기" right after a
+ * permission message in a narrow place (a dialog's failure line, the panel progress,
+ * a source card, the editor footer). A plain text button in the accent color, so it
+ * reads as part of the line. `.doc-footer .text-action` undoes the footer's capsule buttons.
+ */
+.text-action,
+.doc-footer .text-action {
+  flex: none;
+  height: auto;
+  min-width: 0;
+  margin-left: 4px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--color-accent);
+  font-size: inherit;
+  font-weight: var(--font-weight-medium);
+}
+.text-action:hover {
+  text-decoration: underline;
 }

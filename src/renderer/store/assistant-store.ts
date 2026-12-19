@@ -7,6 +7,7 @@ import type {
 } from '../../shared/assistant';
 import type { EntryKind, FileEntry } from '../../shared/files';
 import type { ApiErrorCode, Result } from '../../shared/result';
+import { offersSettings } from '../access-settings';
 import { aiFinder } from '../api';
 import { pathSteps } from '../format';
 import {
@@ -20,7 +21,14 @@ import {
 import { conversationFailure, conversationsFailure, type HistoryContent } from '../panel/history';
 import { useBrowserStore } from './browser-store';
 import { focusItem } from '../views/focus-item';
+import { useModelStore } from './model-store';
 import { useViewStore } from './view-store';
+
+/** What a source card says when 열기 or 폴더에서 보기 fails, and whether "설정 열기" follows. */
+export interface SourceError {
+  text: string;
+  settings: boolean;
+}
 
 /** A file or folder dragged onto the panel. It is searched first. */
 export interface Attachment {
@@ -53,7 +61,7 @@ interface AssistantState {
   /** What the history view shows while it is open. */
   history: HistoryContent;
   /** What a source card says after "열기" or "폴더에서 보기" failed, by `sourceKey`. */
-  sourceErrors: Record<string, string>;
+  sourceErrors: Record<string, SourceError>;
   setDraft: (draft: string) => void;
   /** Adds a dragged item to the next question. The same path is attached once. */
   attach: (item: Attachment) => void;
@@ -165,10 +173,14 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     const source = turn?.sources?.find((item) => item.path === path);
     if (!source) return;
     const key = sourceKey(turnKey, source.number);
-    const message = code === null ? null : sourceErrorMessage(code);
+    const text = code === null ? null : sourceErrorMessage(code);
     const others = Object.entries(get().sourceErrors).filter(([other]) => other !== key);
+    const error: SourceError | null =
+      text === null || code === null
+        ? null
+        : { text, settings: offersSettings(code, aiFinder().platform) };
     set({
-      sourceErrors: Object.fromEntries(message === null ? others : [...others, [key, message]]),
+      sourceErrors: Object.fromEntries(error === null ? others : [...others, [key, error]]),
     });
   };
 
@@ -252,7 +264,10 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
           ...current,
           stage: 'failed',
           failure: failure ?? '',
+          failureSettings: offersSettings(result.error.code, aiFinder().platform),
         }));
+        // The models are missing after all (their status may not have been read): show the install notice.
+        if (result.error.code === 'model-not-installed') useModelStore.getState().notInstalled();
         set((state) => ({
           busy: false,
           conversation: state.conversation && {

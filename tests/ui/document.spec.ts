@@ -374,8 +374,9 @@ test.describe('editor', () => {
     });
     await replaceCall(page, 'writeText', failure('access-denied'));
     await page.keyboard.press('Meta+s');
+    // On macOS 설정 열기 follows the text.
     await expect(editor(page).getByRole('alert')).toHaveText(
-      '이 파일을 저장할 수 있는 권한이 없어요.',
+      '이 파일을 저장할 수 있는 권한이 없어요.설정 열기',
     );
     expect(await placeOf(page)).toMatchObject({ start: 4, end: 6 });
 
@@ -411,11 +412,12 @@ test.describe('editor', () => {
     await expect(content(page)).toHaveValue('@AGENTS.md 편집');
   });
 
-  for (const [code, text, reads] of [
-    ['not-found', '파일을 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.', 1],
-    ['access-denied', '이 파일을 열 수 있는 권한이 없어요.', 0],
-    ['temporarily-unavailable', '지금은 이 파일을 열 수 없어요.', 0],
-    ['internal', '파일을 열지 못했어요.', 0],
+  // access-denied adds 설정 열기 on macOS, the mock's OS.
+  for (const [code, text, reads, buttons] of [
+    ['not-found', '파일을 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.', 1, ['닫기']],
+    ['access-denied', '이 파일을 열 수 있는 권한이 없어요.', 0, ['닫기', '설정 열기']],
+    ['temporarily-unavailable', '지금은 이 파일을 열 수 없어요.', 0, ['닫기']],
+    ['internal', '파일을 열지 못했어요.', 0, ['닫기']],
   ] as const) {
     test(`does not open the editor and shows a notice titled 열기 when readText gives ${code}`, async ({
       page,
@@ -426,7 +428,7 @@ test.describe('editor', () => {
       const notice = page.getByRole('dialog');
       await expect(notice.getByRole('heading', { name: '열기' })).toBeVisible();
       await expect(notice).toContainText(text);
-      await expect(notice.getByRole('button')).toHaveText(['닫기']);
+      await expect(notice.getByRole('button')).toHaveText([...buttons]);
       await expect(page.locator('#editor')).toHaveCount(0);
       expect(await listReads(page)).toBe(0);
       await notice.getByRole('button', { name: '닫기' }).click();

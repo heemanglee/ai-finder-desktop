@@ -9,11 +9,21 @@ export interface OpenMenu {
 }
 
 /**
+ * A failure shown as a line inside the dialog with "설정 열기" right after it,
+ * instead of on the field: a permission failure on macOS (MVP spec "접근 권한이
+ * 없을 때", 대화상자 안 문구).
+ */
+export interface SettingsLine {
+  text: string;
+  settings: true;
+}
+
+/**
  * What a dialog's confirm button does. It resolves to null when the dialog may
  * close. Otherwise the dialog stays open, showing the message on the field, or
- * nothing for an empty message.
+ * nothing for an empty message, or a line with "설정 열기".
  */
-type Submit<T> = (value: T) => Promise<string | null>;
+type Submit<T> = (value: T) => Promise<string | SettingsLine | null>;
 
 /**
  * A dialog over the window (screen contract "Dialog"): a name to type for
@@ -43,8 +53,19 @@ export type DialogRequest =
       /** Tells the dialog apart, so it can be closed when what it asks about is gone. */
       tag?: string;
     }
-  /** A failure notice with one button, 닫기. `closed` runs once it closes. */
-  | { kind: 'notice'; title: string; text: string; closed?: (() => void) | undefined };
+  /**
+   * A failure notice with one button, 닫기, and one paragraph or more. `closed`
+   * runs once it closes. An `action` adds a blue button to the right of 닫기
+   * (renamed from 취소), which closes the notice and then runs it: "설정 열기",
+   * "모델 내려받기".
+   */
+  | {
+      kind: 'notice';
+      title: string;
+      text: string | string[];
+      closed?: (() => void) | undefined;
+      action?: { label: string; run: () => void };
+    };
 
 interface MenuState {
   menu: OpenMenu | null;

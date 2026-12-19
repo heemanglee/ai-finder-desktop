@@ -224,6 +224,22 @@ const folderField = (page: Page) =>
   page.getByRole('dialog').getByRole('combobox', { name: '대상 폴더' });
 
 /** Makes a preload file call fail with `code` in the page's mock API. */
+/** Counts the calls of `system.openAccessSettings` in `window.__settings`. */
+async function countSettingsCalls(page: Page) {
+  await page.evaluate(() => {
+    const state = window as unknown as { __settings: number };
+    state.__settings = 0;
+    window.aiFinder.system.openAccessSettings = () => {
+      state.__settings += 1;
+      return Promise.resolve({ ok: true, value: null });
+    };
+  });
+}
+
+function settingsCalls(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as { __settings: number }).__settings);
+}
+
 async function failCall(page: Page, call: string, code: string) {
   await page.evaluate(
     ({ name, error }) => {
@@ -314,7 +330,7 @@ test.describe('retrying a failed operation', () => {
   });
 
   test('shows the same message again when the retry fails the same way', async ({ page }) => {
-    await failCall(page, 'copy', 'access-denied');
+    await failCall(page, 'copy', 'internal');
     await page.evaluate(() => {
       const files = window.aiFinder.files as unknown as Record<string, () => Promise<unknown>>;
       const failing = files.copy;
@@ -329,13 +345,13 @@ test.describe('retrying a failed operation', () => {
     await rightClick(page, 'CLAUDE.md');
     await menuItem(page, '복사').click();
     const ok = page.getByRole('button', { name: '확인' });
-    const denied = '이 위치에서 작업할 수 있는 권한이 없어요.';
+    const failed = '복사하지 못했어요.';
     await ok.click();
-    await expect(folderField(page)).toHaveJSProperty('validationMessage', denied);
+    await expect(folderField(page)).toHaveJSProperty('validationMessage', failed);
     await ok.click();
     await expect.poll(() => callCount(page)).toBe(2);
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(folderField(page)).toHaveJSProperty('validationMessage', denied);
+    await expect(folderField(page)).toHaveJSProperty('validationMessage', failed);
   });
 });
 
@@ -402,26 +418,50 @@ test.describe('copy and move dialog', () => {
   });
 
   test('keeps the dialog open with the failure under the list', async ({ page }) => {
-    await failCall(page, 'move', 'access-denied');
+    await failCall(page, 'move', 'temporarily-unavailable');
     await rightClick(page, 'CLAUDE.md');
     await menuItem(page, '이동').click();
     await page.getByRole('button', { name: '확인' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect(folderField(page)).toHaveJSProperty(
       'validationMessage',
-      '이 위치에서 작업할 수 있는 권한이 없어요.',
+      '지금은 이 작업을 할 수 없어요. 잠시 뒤 다시 시도해 주세요.',
     );
+  });
+
+  test('shows a refused move as a line with 설정 열기 in the dialog, on macOS', async ({
+    page,
+  }) => {
+    await failCall(page, 'move', 'access-denied');
+    await countSettingsCalls(page);
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '이동').click();
+    await page.getByRole('button', { name: '확인' }).click();
+    const dialog = page.getByRole('dialog');
+    const line = dialog.getByRole('alert');
+    await expect(line).toHaveText('이 위치에서 작업할 수 있는 권한이 없어요.설정 열기');
+    // The line is the message: the field has none, so the bubble does not show it twice.
+    await expect(folderField(page)).toHaveJSProperty('validationMessage', '');
+
+    // 설정 열기 opens the settings and leaves the dialog open.
+    await line.getByRole('button', { name: '설정 열기' }).click();
+    await expect.poll(() => settingsCalls(page)).toBe(1);
+    await expect(dialog).toBeVisible();
+
+    // Another folder clears the line, as it clears the message on the field.
+    await folderField(page).selectOption({ label: '홈 / 여행' });
+    await expect(line).toHaveCount(0);
   });
 });
 
 test.describe('failure notice', () => {
   test('shows a failed 휴지통으로 이동 in a notice with only 닫기', async ({ page }) => {
-    await failCall(page, 'trash', 'access-denied');
+    await failCall(page, 'trash', 'temporarily-unavailable');
     await rightClick(page, 'CLAUDE.md');
     await menuItem(page, '휴지통으로 이동').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: '휴지통으로 이동' })).toBeVisible();
-    await expect(dialog).toContainText('휴지통으로 이동할 수 있는 권한이 없어요.');
+    await expect(dialog).toContainText('지금은 휴지통으로 이동할 수 없어요.');
     await expect(dialog.getByRole('button')).toHaveText(['닫기']);
     await dialog.getByRole('button', { name: '닫기' }).click();
     await expect(dialog).toBeHidden();
