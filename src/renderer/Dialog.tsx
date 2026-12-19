@@ -94,8 +94,13 @@ function DialogWindow({ request }: { request: DialogRequest & { id: number } }) 
       onKeyDown={(event) => {
         // Esc is 취소, closed here rather than by the browser so that what
         // follows runs at once. A key that ends a composition stays the field's.
+        // The key stops here: `finish` has already cleared the dialog from the
+        // store, so the document's listeners, which run after React's root
+        // listener, would take it for an Esc with no dialog open and close the
+        // search scope popover under it too (MVP spec "Esc").
         if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
         event.preventDefault();
+        event.stopPropagation();
         finish(false);
       }}
       // A close this dialog did not make counts as 취소.

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { afterClose, openRenameOnClose } from './open-on-close';
 
 // Right-click menus and their dialogs (AIF-20), with the mock preload, which starts in
 // ai-finder (in the search scope) and reports macOS.
@@ -470,52 +471,12 @@ test.describe('failure notice', () => {
         };
       });
 
-      // Closes the notice the given way and opens 이름 변경 before the notice's
-      // close event, then reports what is on screen after that event.
-      const after = await page.evaluate(async (way) => {
-        const settle = async () => {
-          for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-        };
-        const notice = document.querySelector<HTMLDialogElement>('dialog#dialog');
-        if (!notice) throw new Error('no notice');
-        if (way === 'escape') {
-          notice.dispatchEvent(
-            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-          );
-        } else {
-          notice.querySelector<HTMLButtonElement>('button[value="cancel"]')?.click();
-        }
-        const closedAtOnce = !notice.open;
-        const target = [...document.querySelectorAll('tr')].find(
-          (tr) => tr.querySelector('.label')?.textContent === 'AGENTS.md',
-        );
-        if (!target) throw new Error('no AGENTS.md row');
-        const box = target.getBoundingClientRect();
-        target.dispatchEvent(
-          new MouseEvent('contextmenu', {
-            bubbles: true,
-            cancelable: true,
-            clientX: box.x + 90,
-            clientY: box.y + 12,
-          }),
-        );
-        await settle();
-        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-          .find((item) => item.textContent === '이름 변경')
-          ?.click();
-        await settle();
-        const opened = document.querySelector('dialog#dialog') !== notice;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        const shown = document.querySelector<HTMLDialogElement>('dialog#dialog');
-        return {
-          closedAtOnce,
-          opened,
-          shown: shown?.open ? shown.querySelector('h2')?.textContent : null,
-          reads: (window as unknown as { __reads: number }).__reads,
-        };
-      }, how);
+      const notice = page.getByRole('dialog');
+      await openRenameOnClose(page, 'AGENTS.md', '__reads');
+      if (how === 'escape') await page.keyboard.press('Escape');
+      else await notice.getByRole('button', { name: '닫기' }).click();
 
-      expect(after).toEqual({ closedAtOnce: true, opened: true, shown: '이름 변경', reads: 1 });
+      expect(await afterClose(page)).toEqual({ opened: true, shown: '이름 변경', count: 1 });
       await expect(nameField(page)).toHaveValue('AGENTS.md');
     });
   }

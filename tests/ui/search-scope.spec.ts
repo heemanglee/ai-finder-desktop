@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { afterClose, openRenameOnClose } from './open-on-close';
 
 // The search scope screen (AIF-35) with the mock preload: failed calls show a
 // notice or a line under the remove dialog, and the popover opens only for a
@@ -89,6 +90,24 @@ test('keeps the remove dialog open with the failure under its text, and retries 
   await expect(status(page)).toBeHidden();
 });
 
+test('closes only the remove dialog opened from the popover on Esc', async ({ page }) => {
+  await failScope(page, 'exclude', 'internal', 0);
+  await status(page).click();
+  await popover(page).getByRole('button', { name: '‘ai-finder’ 검색 대상에서 제거' }).click();
+  const confirm = page.getByRole('dialog').filter({ hasText: '파일 자체는 지우지 않아요.' });
+  await expect(confirm).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(confirm).toBeHidden();
+  await expect(popover(page)).toBeVisible();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  await expect(popover(page)).toBeVisible();
+  expect(await callCount(page)).toBe(0);
+  // The next Esc, with no dialog, closes the popover.
+  await page.keyboard.press('Escape');
+  await expect(popover(page)).toBeHidden();
+});
+
 test('lists ended jobs newest first and scrolls inside the popover when they do not fit', async ({
   page,
 }) => {
@@ -175,71 +194,33 @@ test.describe('the large folder confirmation', () => {
   }
 
   for (const how of ['escape', 'cancel'] as const) {
-    test(`cancels the job once on ${how === 'escape' ? 'Esc' : '취소'}`, async ({ page }) => {
+    test(`cancels the job once on ${how === 'escape' ? 'Esc' : '취소'}, keeping the popover open`, async ({
+      page,
+    }) => {
       const confirm = await confirmation(page);
+      await expect(popover(page)).toBeVisible();
       if (how === 'escape') await page.keyboard.press('Escape');
       else await confirm.getByRole('button', { name: '취소' }).click();
 
       await expect(confirm).toBeHidden();
-      // Esc closes the popover too.
-      if (!(await popover(page).isVisible())) await status(page).click();
+      // Esc closes only the dialog over the popover (MVP spec "Esc").
+      await expect(popover(page)).toBeVisible();
       await expect(popover(page).getByText('취소됨', { exact: true })).toBeVisible();
       // Once the close event has come too.
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
       expect(await callCount(page)).toBe(1);
+      await expect(popover(page)).toBeVisible();
     });
 
     test(`cancels the job once on ${how === 'escape' ? 'Esc' : '취소'} even when another dialog opens right after`, async ({
       page,
     }) => {
-      await confirmation(page);
+      const confirm = await confirmation(page);
+      await openRenameOnClose(page, '여행', '__calls');
+      if (how === 'escape') await page.keyboard.press('Escape');
+      else await confirm.getByRole('button', { name: '취소' }).click();
 
-      // Closes the confirmation the given way and opens 이름 변경 before its
-      // close event, then reports what is on screen after that event.
-      const after = await page.evaluate(async (way) => {
-        const settle = async () => {
-          for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-        };
-        const confirm = document.querySelector<HTMLDialogElement>('dialog#dialog');
-        if (!confirm) throw new Error('no confirmation');
-        if (way === 'escape') {
-          confirm.dispatchEvent(
-            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-          );
-        } else {
-          confirm.querySelector<HTMLButtonElement>('button[value="cancel"]')?.click();
-        }
-        const closedAtOnce = !confirm.open;
-        const target = [...document.querySelectorAll('tr')].find(
-          (tr) => tr.querySelector('.label')?.textContent === '여행',
-        );
-        if (!target) throw new Error('no 여행 row');
-        const box = target.getBoundingClientRect();
-        target.dispatchEvent(
-          new MouseEvent('contextmenu', {
-            bubbles: true,
-            cancelable: true,
-            clientX: box.x + 90,
-            clientY: box.y + 12,
-          }),
-        );
-        await settle();
-        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-          .find((item) => item.textContent === '이름 변경')
-          ?.click();
-        await settle();
-        const opened = document.querySelector('dialog#dialog') !== confirm;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        const shown = document.querySelector<HTMLDialogElement>('dialog#dialog');
-        return {
-          closedAtOnce,
-          opened,
-          shown: shown?.open ? shown.querySelector('h2')?.textContent : null,
-          cancels: (window as unknown as { __calls: number }).__calls,
-        };
-      }, how);
-
-      expect(after).toEqual({ closedAtOnce: true, opened: true, shown: '이름 변경', cancels: 1 });
+      expect(await afterClose(page)).toEqual({ opened: true, shown: '이름 변경', count: 1 });
     });
   }
 });
