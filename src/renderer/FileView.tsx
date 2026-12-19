@@ -1,3 +1,4 @@
+import { openAccessSettings } from './access-settings';
 import { aiFinder } from './api';
 import { type FolderFailure, folderFailure } from './folder-failure';
 import { Icon } from './Icon';
@@ -67,6 +68,11 @@ export function FolderFailureView({
         {failure.retry && (
           <button type="button" className="empty-action" onClick={onRetry}>
             다시 시도
+          </button>
+        )}
+        {failure.settings && (
+          <button type="button" className="empty-action" onClick={() => void openAccessSettings()}>
+            설정 열기
           </button>
         )}
       </p>

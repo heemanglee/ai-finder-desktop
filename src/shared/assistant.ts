@@ -117,6 +117,16 @@ export interface Conversation extends ConversationSummary {
 export type ModelName = 'embedding' | 'answer';
 
 /**
+ * The size in bytes of each model file the app downloads (MVP spec "모델 출처").
+ * Main pins them with the hashes, and the renderer falls back on them when it
+ * has to show the install notice without a status from main.
+ */
+export const MODEL_FILE_BYTES: Readonly<Record<ModelName, number>> = {
+  embedding: 634_554_272,
+  answer: 3_032_091_584,
+};
+
+/**
  * The install state of one model. `totalBytes` is the size of the model file
  * pinned in the app, so the renderer can show sizes and progress in every state.
  */

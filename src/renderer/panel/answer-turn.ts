@@ -28,6 +28,8 @@ export interface Turn {
   marks: Record<string, ItemSearchState>;
   /** Why the turn failed, shown in place of the progress text. */
   failure: string | null;
+  /** Whether "설정 열기" follows the failure: `ask` failed with `access-denied` on macOS. */
+  failureSettings: boolean;
 }
 
 export function newTurn(key: number, question: string, attachedNames: string[]): Turn {
@@ -42,6 +44,7 @@ export function newTurn(key: number, question: string, attachedNames: string[]):
     answer: '',
     marks: {},
     failure: null,
+    failureSettings: false,
   };
 }
 
@@ -90,7 +93,7 @@ export function askFailure(error: ApiError, attachedPaths: readonly string[]): s
     case 'cancelled':
       return null;
     case 'model-not-installed':
-      // Temporary: AIF-36 replaces it with the model install guide.
+      // The panel shows the install notice as well (MVP spec "모델 설치 안내를 보여 주는 곳").
       return '모델을 내려받은 뒤에 물어볼 수 있어요.';
     case 'not-found':
       if (error.path === undefined) {
@@ -174,8 +177,8 @@ export function sourceReason(source: Source): string {
  * What a source card says when "열기" or "폴더에서 보기" fails. A source can
  * outlive access to its file: the index is kept when permission is lost or a
  * drive is disconnected (MVP spec "권한을 잃은 문서"). The wording follows the
- * open-folder messages (MVP spec "열린 폴더를 읽지 못할 때"). There is no
- * settings button yet: AIF-45 adds it with the access guide.
+ * open-folder messages (MVP spec "열린 폴더를 읽지 못할 때"). `access-denied` gets
+ * "설정 열기" after it on macOS (the store decides, with the platform).
  */
 export function sourceErrorMessage(code: ApiErrorCode): string | null {
   switch (code) {

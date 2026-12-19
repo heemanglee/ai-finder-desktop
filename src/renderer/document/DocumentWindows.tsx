@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import type { FileEntry, TextFile } from '../../shared/files';
 import type { Result } from '../../shared/result';
+import { offersSettings, SettingsButton } from '../access-settings';
 import { aiFinder } from '../api';
 import { FileIcon } from '../FileIcon';
 import { dateLabel, kindLabel, sizeLabel } from '../format';
 import { Icon } from '../Icon';
 import { showChangesAround } from '../menu/commands';
+import { showFailureNotice } from '../menu/failure-notice';
 import { isSaveKey, shortcutLabel } from '../shortcuts';
-import { useMenuStore } from '../store/menu-store';
 import { useUiStore, type OpenedDocument } from '../store/ui-store';
 import { focusItem } from '../views/focus-item';
 import type { PreviewBody } from '../views/Preview';
@@ -63,12 +64,12 @@ function EditorLoader({ document }: { document: OpenedDocument }) {
       ui.closeDocument();
       if (failure.kind === 'notice') {
         const refresh = failure.refresh;
-        useMenuStore.getState().showDialog({
-          kind: 'notice',
-          title: OPEN_TITLE,
-          text: failure.text,
-          closed: refresh ? () => void showChangesAround(document.path) : undefined,
-        });
+        showFailureNotice(
+          OPEN_TITLE,
+          failure.text,
+          result.error.code,
+          refresh ? () => void showChangesAround(document.path) : undefined,
+        );
       }
     });
     return () => {
@@ -98,7 +99,8 @@ function Editor({ entry, file }: { entry: FileEntry; file: TextFile }) {
   // A new number for each confirmation, so asking again right after one closed draws a new one.
   const asked = useRef(0);
   const [confirming, setConfirming] = useState<number | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  // Why saving failed, and whether "설정 열기" follows (a permission failure on macOS).
+  const [failure, setFailure] = useState<{ text: string; settings: boolean } | null>(null);
   // The same condition shows "— 편집됨" and asks before closing. Undoing the
   // edits back to the text that was read counts as no change.
   const dirty = text !== file.text;
@@ -151,7 +153,12 @@ function Editor({ entry, file }: { entry: FileEntry; file: TextFile }) {
     );
     saving.current = false;
     if (!result.ok) {
-      setFailure(saveFailure(result.error.code));
+      const text = saveFailure(result.error.code);
+      setFailure(
+        text === null
+          ? null
+          : { text, settings: offersSettings(result.error.code, aiFinder().platform) },
+      );
       backToText();
       return;
     }
@@ -282,7 +289,8 @@ function Editor({ entry, file }: { entry: FileEntry; file: TextFile }) {
             {failure ? (
               <small id="editor-info" className="doc-failure" role="alert">
                 <Icon name="warn" />
-                {failure}
+                {failure.text}
+                {failure.settings && <SettingsButton />}
               </small>
             ) : (
               <small id="editor-info">{info}</small>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Source } from '../../shared/assistant';
 import type { ItemSearchState } from '../../shared/search-scope';
+import { SettingsButton } from '../access-settings';
 import { FileIcon } from '../FileIcon';
 import { Icon } from '../Icon';
 import { SearchMark } from '../SearchMark';
@@ -127,7 +128,8 @@ function SourceCard({ turnKey, source, mark, chosen, onChoose }: SourceCardProps
       {error !== undefined && (
         <p className="source-error" role="alert">
           <Icon name="warn" />
-          {error}
+          {error.text}
+          {error.settings && <SettingsButton />}
         </p>
       )}
     </div>
@@ -168,6 +170,7 @@ export function TurnView({ turn, rootName }: { turn: Turn; rootName: string }) {
           <p className="progress" role="status">
             {turn.stage === 'done' && <Icon name="check" />}
             {progressText(turn, rootName)}
+            {turn.stage === 'failed' && turn.failureSettings && <SettingsButton />}
           </p>
           {!finished && <Steps turn={turn} rootName={rootName} />}
           {turn.answer !== '' && <Answer turn={turn} />}

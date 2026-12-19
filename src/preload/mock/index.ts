@@ -1,5 +1,5 @@
 import type { AiFinderApi, AppPlatform } from '../../shared/api';
-import type { ModelName, ModelStatus } from '../../shared/assistant';
+import { MODEL_FILE_BYTES, type ModelName, type ModelStatus } from '../../shared/assistant';
 import type { Result } from '../../shared/result';
 import { MockAssistant } from './assistant';
 import { MockFiles } from './files';
@@ -19,8 +19,14 @@ export interface MockApiOptions {
   confirmationThreshold?: number;
   /** Documents that cannot be read now, as on a disconnected drive. They are skipped with `temporarily-unavailable`. */
   temporarilyUnavailable?: string[];
-  /** Whether the models are installed. Defaults to `ready`. */
+  /**
+   * Whether the models are installed. Defaults to `ready`. With `missing`
+   * (query `models=missing`) the app runs for the first time: nothing is in the
+   * search scope yet, and `install` simulates the download.
+   */
   models?: 'ready' | 'missing';
+  /** The download stops once at 40% (query `download=fail`), and `install` again resumes it. */
+  downloadFails?: boolean;
   /** The OS the renderer sees. Defaults to `darwin`, the OS of the reference images. */
   platform?: AppPlatform;
   /**
@@ -55,7 +61,8 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
   const scope = new MockSearchScope(
     tree,
     sample.trashId,
-    [sample.includedId],
+    // A first run has included nothing yet.
+    options.models === 'missing' ? [] : [sample.includedId],
     {
       scanMs: options.scanMs ?? 400,
       documentMs: options.documentMs ?? 600,
@@ -64,7 +71,8 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
     new Set(options.temporarilyUnavailable),
   );
   const files = new MockFiles(tree, scope, sample.trashId);
-  const models = createModels(options.models ?? 'ready');
+  const trashPath = tree.pathOf(sample.trashId);
+  const models = createModels(options.models ?? 'ready', options.downloadFails ?? false);
   const assistant = new MockAssistant(tree, scope, sample.trashId, options.stageMs ?? 240, () =>
     models.ready(),
   );
@@ -134,10 +142,15 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
     },
     searchScope: {
       // Like main, `include` and `refresh` need the embedding model before they make a job.
-      include: (path) =>
-        resolve(
-          models.embeddingReady() ? reading(path, () => scope.include(path)) : modelMissing(),
-        ),
+      // `include` checks the input first, then the model, then the item (preload API
+      // "검색 대상 작업 전 모델 확인").
+      include: (path) => {
+        if (path === trashPath || path.startsWith(`${trashPath}/`)) {
+          return resolve(fail('invalid-input', 'Items in the trash cannot be included.', path));
+        }
+        if (!models.embeddingReady()) return resolve(modelMissing());
+        return resolve(reading(path, () => scope.include(path)));
+      },
       exclude: (path) => resolve(scope.exclude(path)),
       refresh: () => resolve(models.embeddingReady() ? scope.refresh() : modelMissing()),
       cancelJob: (jobId) => resolve(scope.cancelJob(jobId)),
@@ -163,6 +176,7 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
     },
     models: {
       status: () => resolve(ok(models.status())),
+      // Starting, already running, and done are all `ok`, as in main.
       install: () => {
         models.install();
         return resolve(ok(null));
@@ -218,24 +232,71 @@ function startFolderOf({ tree, startId, homeId, trashId }: Sample): string {
   return start && !tree.within(startId, trashId) ? tree.pathOf(startId) : tree.pathOf(homeId);
 }
 
-/** File sizes of the models main downloads (MVP spec, "모델 출처"). */
-const MODEL_BYTES: Record<ModelName, number> = { embedding: 634_554_272, answer: 3_032_091_584 };
-
-/** Model status. Installing finishes at once: the mock has nothing to download. */
-function createModels(initial: 'ready' | 'missing') {
-  const all = (state: 'ready' | 'missing'): Record<ModelName, ModelStatus> => ({
-    embedding: { state, totalBytes: MODEL_BYTES.embedding },
-    answer: { state, totalBytes: MODEL_BYTES.answer },
-  });
-  let status = all(initial);
+/**
+ * Model status, and a download simulation like the prototype's `installModels`
+ * and `tickModels` (preload API "mock preload와 시나리오 쿼리"). The two models
+ * download one after the other, embedding first, as main does. With
+ * `downloadFails` the download stops once at 40% (`interrupted`), and the next
+ * `install` resumes from the bytes received.
+ */
+function createModels(initial: 'ready' | 'missing', downloadFails: boolean) {
+  // Both model files together, counted in steps of 1% every 100 ms (the prototype's
+  // `MODEL_TICK_MS` and `MODEL_TICK_BYTES`), so the download ends in 10 s.
+  const MODELS_TOTAL = MODEL_FILE_BYTES.embedding + MODEL_FILE_BYTES.answer;
+  const DOWNLOAD_TICK_MS = 100;
+  const DOWNLOAD_TICK_BYTES = Math.ceil(MODELS_TOTAL / 100);
+  let received = initial === 'ready' ? MODELS_TOTAL : 0;
+  let phase: 'idle' | 'downloading' | 'interrupted' = 'idle';
+  let failOnce = downloadFails;
   const listeners = new Set<(status: Record<ModelName, ModelStatus>) => void>();
+
+  /** One model's status from the bytes received for both, in download order. */
+  const statusOf = (name: ModelName, before: number): ModelStatus => {
+    const totalBytes = MODEL_FILE_BYTES[name];
+    const mine = Math.min(Math.max(received - before, 0), totalBytes);
+    if (mine === totalBytes) return { state: 'ready', totalBytes };
+    // The answer model waits until the embedding model is done.
+    if (phase === 'idle' || (before > 0 && received <= before)) {
+      return { state: 'missing', totalBytes };
+    }
+    return {
+      state: phase === 'interrupted' ? 'interrupted' : 'downloading',
+      receivedBytes: mine,
+      totalBytes,
+    };
+  };
+  const status = (): Record<ModelName, ModelStatus> => ({
+    embedding: statusOf('embedding', 0),
+    answer: statusOf('answer', MODEL_FILE_BYTES.embedding),
+  });
+  const notify = () => {
+    for (const listener of [...listeners]) listener(status());
+  };
+  const tick = () => {
+    setTimeout(() => {
+      received = Math.min(MODELS_TOTAL, received + DOWNLOAD_TICK_BYTES);
+      if (failOnce && received >= MODELS_TOTAL * 0.4) {
+        failOnce = false;
+        phase = 'interrupted';
+      } else if (received >= MODELS_TOTAL) {
+        phase = 'idle';
+      } else {
+        tick();
+      }
+      notify();
+    }, DOWNLOAD_TICK_MS);
+  };
+
   return {
-    ready: () => status.embedding.state === 'ready' && status.answer.state === 'ready',
-    embeddingReady: () => status.embedding.state === 'ready',
-    status: () => structuredClone(status),
+    ready: () => received >= MODELS_TOTAL,
+    embeddingReady: () => received >= MODEL_FILE_BYTES.embedding,
+    status,
+    /** Starts or resumes the download. Nothing happens while it runs or once it is done. */
     install() {
-      status = all('ready');
-      for (const listener of [...listeners]) listener(structuredClone(status));
+      if (received >= MODELS_TOTAL || phase === 'downloading') return;
+      phase = 'downloading';
+      tick();
+      notify();
     },
     onStatus(listener: (status: Record<ModelName, ModelStatus>) => void) {
       listeners.add(listener);

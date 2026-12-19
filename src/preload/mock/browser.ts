@@ -6,6 +6,8 @@ import { createMockApi } from './index';
 // queries do (preload API "mock preload와 시나리오 쿼리").
 const scenario = new URLSearchParams(window.location.search);
 const api = createMockApi({
+  models: scenario.get('models') === 'missing' ? 'missing' : 'ready',
+  downloadFails: scenario.get('download') === 'fail',
   summaryDelayMs: scenario.get('summary') === 'slow' ? 3000 : 0,
   denied: scenario.getAll('denied'),
   unavailable: scenario.getAll('unavailable'),

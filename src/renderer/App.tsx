@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { SettingsFailureDialog } from './access-settings';
 import { FileView } from './FileView';
 import { IconSprite } from './Icon';
 import { openAreaMenu } from './menu/commands';
@@ -13,6 +14,7 @@ import { ActivityPopover } from './search-scope/Activity';
 import { shortcutAction } from './shortcuts';
 import { Sidebar } from './Sidebar';
 import { useBrowserStore } from './store/browser-store';
+import { useModelStore } from './store/model-store';
 import { useSearchScopeStore } from './store/search-scope-store';
 import { useUiStore } from './store/ui-store';
 import { useViewStore } from './store/view-store';
@@ -37,6 +39,9 @@ export function App() {
 
   // Search scope progress: the jobs, the included items, and the marks next to names.
   useEffect(() => useSearchScopeStore.getState().start(), []);
+
+  // The install state of the models, which the panel's install notice shows.
+  useEffect(() => useModelStore.getState().start(), []);
 
   // Main reports changes made outside the app in the folder now open.
   useEffect(
@@ -138,6 +143,8 @@ export function App() {
       <ActivityPopover />
       <DocumentWindows />
       <Dialog />
+      {/* After the dialogs, so it opens over the one whose 설정 열기 failed. */}
+      <SettingsFailureDialog />
     </>
   );
 }

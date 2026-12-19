@@ -9,7 +9,9 @@ import { visibleIncluded } from '../../src/renderer/search-scope/jobs';
 import { noticeContent } from '../../src/renderer/search-scope/IndexNotice';
 import { useBrowserStore } from '../../src/renderer/store/browser-store';
 import { useMenuStore } from '../../src/renderer/store/menu-store';
+import { useModelStore } from '../../src/renderer/store/model-store';
 import { useSearchScopeStore } from '../../src/renderer/store/search-scope-store';
+import { useUiStore } from '../../src/renderer/store/ui-store';
 import type { AiFinderApi } from '../../src/shared/api';
 import type { FileEntry, SidebarPlace } from '../../src/shared/files';
 import type { ApiErrorCode, Result } from '../../src/shared/result';
@@ -96,10 +98,15 @@ describe('a failed include or refresh call', () => {
     await openItemMenu(entryNamed('여행'), 0, 0);
     await press('검색 대상에 포함');
 
+    // On macOS the fix follows as a second paragraph, with a blue 설정 열기 (reference image 38).
     expect(dialog()).toMatchObject({
       kind: 'notice',
       title: '검색 대상에 포함',
-      text: '이 항목을 열 수 있는 권한이 없어요.',
+      text: [
+        '이 항목을 열 수 있는 권한이 없어요.',
+        'macOS가 막은 항목이라면 시스템 설정의 ‘전체 디스크 접근 권한’에서 AI Finder를 켜 주세요.',
+      ],
+      action: { label: '설정 열기' },
     });
     expect(store().popoverOpen).toBe(false);
     expect(store().jobs).toEqual([]);
@@ -182,6 +189,72 @@ describe('a failed include or refresh call', () => {
     expect(store().popoverOpen).toBe(true);
     expect(store().jobs[0]).toMatchObject({ rootPath: TRAVEL });
     expect(store().included.map((item) => item.path)).toEqual([PROJECT, TRAVEL]);
+  });
+});
+
+describe('an include or refresh call without the embedding model', () => {
+  const SIZE = '모델 2개(약 3.7GB)를 이 컴퓨터에 한 번 내려받아요.';
+
+  beforeEach(() => {
+    useUiStore.setState({ panelOpen: false });
+    useModelStore.setState({ statuses: null, installFailed: false });
+  });
+
+  it('asks to download the models in a notice titled with the menu item, without a job', async () => {
+    await openHome();
+    vi.spyOn(api.searchScope, 'include').mockImplementation(() => fail('model-not-installed'));
+    await openItemMenu(entryNamed('여행'), 0, 0);
+    await press('검색 대상에 포함');
+
+    expect(dialog()).toMatchObject({
+      kind: 'notice',
+      title: '검색 대상에 포함',
+      text: ['검색 모델을 내려받은 뒤에 검색 대상에 포함할 수 있어요.', SIZE],
+      action: { label: '모델 내려받기' },
+    });
+    expect(store().popoverOpen).toBe(false);
+    expect(store().jobs).toEqual([]);
+  });
+
+  it('says 새로 고칠 수 있어요 for a refresh', async () => {
+    vi.spyOn(api.searchScope, 'refresh').mockImplementation(() => fail('model-not-installed'));
+    await openAreaMenu(0, 0);
+    await press('검색 대상 새로 고침');
+
+    expect(dialog()).toMatchObject({
+      kind: 'notice',
+      title: '검색 대상 새로 고침',
+      text: ['검색 모델을 내려받은 뒤에 검색 대상을 새로 고칠 수 있어요.', SIZE],
+      action: { label: '모델 내려받기' },
+    });
+  });
+
+  it('opens the panel and starts the download with 모델 내려받기', async () => {
+    vi.spyOn(api.searchScope, 'refresh').mockImplementation(() => fail('model-not-installed'));
+    const install = vi.spyOn(api.models, 'install');
+    await store().refresh();
+    const request = dialog();
+    if (request?.kind !== 'notice') throw new Error('no notice');
+
+    request.action?.run();
+    expect(useUiStore.getState().panelOpen).toBe(true);
+    expect(install).toHaveBeenCalledTimes(1);
+
+    // A panel already open stays open.
+    request.action?.run();
+    expect(useUiStore.getState().panelOpen).toBe(true);
+  });
+
+  it('puts the install failure in the panel notice, since the notice is already closed', async () => {
+    vi.spyOn(api.searchScope, 'refresh').mockImplementation(() => fail('model-not-installed'));
+    vi.spyOn(api.models, 'install').mockImplementation(() => fail('internal'));
+    await store().refresh();
+    const request = dialog();
+    if (request?.kind !== 'notice') throw new Error('no notice');
+
+    request.action?.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useModelStore.getState().installFailed).toBe(true);
   });
 });
 

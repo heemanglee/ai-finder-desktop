@@ -1,9 +1,10 @@
 import type { FileEntry } from '../../shared/files';
 import type { ApiError, Result } from '../../shared/result';
+import { offersSettings } from '../access-settings';
 import { aiFinder } from '../api';
 import { pathSteps } from '../format';
 import { useBrowserStore } from '../store/browser-store';
-import { useMenuStore } from '../store/menu-store';
+import { useMenuStore, type SettingsLine } from '../store/menu-store';
 import { useSearchScopeStore } from '../store/search-scope-store';
 import { useUiStore } from '../store/ui-store';
 import { useViewStore } from '../store/view-store';
@@ -22,6 +23,7 @@ import {
   searchScopeItemGroup,
   type SearchScopeActions,
 } from './search-scope-menu';
+import { showFailureNotice } from './failure-notice';
 import { transferDestinations } from './transfer-destinations';
 
 // What the right-click menus and their dialogs do, through the preload API.
@@ -75,11 +77,6 @@ export async function showChangesAround(path: string): Promise<void> {
   await showChanges([parentOf(path)]);
 }
 
-/** Shows a failure notice with 닫기, titled with the menu item's name. */
-function showNotice(title: string, text: string, closed?: () => void): void {
-  useMenuStore.getState().showDialog({ kind: 'notice', title, text, closed });
-}
-
 /**
  * Turns a dialog operation's failure into what the dialog does: a message under
  * the field (the dialog stays open), or null to close it after reading
@@ -89,11 +86,16 @@ async function dialogFailed(
   operation: DialogOperation,
   error: ApiError,
   refresh: (string | null)[],
-): Promise<string | null> {
+): Promise<string | SettingsLine | null> {
   const failure = dialogFailure(operation, error.code);
-  if (failure.kind === 'field') return failure.text;
+  if (failure.kind === 'field') {
+    // The field cannot hold a button, so a permission failure on macOS shows as a line in the dialog.
+    return offersSettings(error.code, aiFinder().platform)
+      ? { text: failure.text, settings: true }
+      : failure.text;
+  }
   if (failure.kind === 'refresh') await showChanges(refresh);
-  else showNotice(OPERATION_TITLE[operation], failure.text);
+  else showFailureNotice(OPERATION_TITLE[operation], failure.text, error.code);
   return null;
 }
 
@@ -105,7 +107,12 @@ function noticeFailed(operation: NoticeOperation, error: ApiError, refresh: stri
     if (failure.refresh) reread();
     return;
   }
-  showNotice(OPERATION_TITLE[operation], failure.text, failure.refresh ? reread : undefined);
+  showFailureNotice(
+    OPERATION_TITLE[operation],
+    failure.text,
+    error.code,
+    failure.refresh ? reread : undefined,
+  );
 }
 
 function renameDialog(entry: FileEntry): void {

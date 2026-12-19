@@ -54,6 +54,19 @@ test('reports both models missing with their sizes, and refuses include and refr
   expect(result.hasOpenAccessSettings).toBe(true);
 });
 
+test('shows the install notice in the panel and blocks the question box without the models (AIF-45)', async () => {
+  const page = await app.firstWindow();
+  // "모델 내려받기" is not pressed: it would start the real download.
+  await page.getByRole('button', { name: '문서 검색 패널' }).click();
+  const panel = page.getByRole('complementary', { name: '파일 도우미' });
+  await expect(panel.locator('#index-notice')).toContainText(
+    '검색 모델을 내려받으면 질문할 수 있어요',
+  );
+  await expect(panel.locator('#index-notice')).toContainText('모델 2개(약 3.7GB)');
+  await expect(panel.getByRole('button', { name: '모델 내려받기' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '폴더에 대한 질문' })).toBeDisabled();
+});
+
 test('reports a folder the OS refuses to list as access-denied', async () => {
   test.skip(process.platform === 'win32', 'chmod does not deny listing on Windows.');
   const denied = join(dir, 'denied');

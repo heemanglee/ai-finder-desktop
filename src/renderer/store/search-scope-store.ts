@@ -4,12 +4,16 @@ import type { ApiError, Result } from '../../shared/result';
 import type { IncludedItem, IndexEvent, IndexJob } from '../../shared/search-scope';
 import { aiFinder } from '../api';
 import { pathSteps } from '../format';
-import { confirmJobFailure, searchScopeFailure } from '../menu/failure-text';
+import { confirmJobFailure, modelNeededText, searchScopeFailure } from '../menu/failure-text';
+import { showFailureNotice } from '../menu/failure-notice';
+import { modelSizeLine } from '../panel/model-notice';
 import { applyIndexEvent, baseName, count, visibleIncluded } from '../search-scope/jobs';
 import { refreshMarks } from '../search-scope/marks';
 import { focusItem } from '../views/focus-item';
 import { useBrowserStore } from './browser-store';
 import { useMenuStore } from './menu-store';
+import { modelsTotalBytes, useModelStore } from './model-store';
+import { useUiStore } from './ui-store';
 import { useViewStore } from './view-store';
 
 // The search scope as the screen shows it (screen contract "반영 상태 표시",
@@ -131,10 +135,35 @@ export const useSearchScopeStore = create<SearchScopeState>()((set, get) => {
   ) => {
     // `invalid-input` does not happen in normal use: the menus leave such items out.
     if (error.code === 'invalid-input') console.warn(`searchScope.${call}:`, error.message);
+    if (error.code === 'model-not-installed') {
+      showModelNeeded(title, call);
+      return;
+    }
     const failure = searchScopeFailure(call, error.code);
     if (failure.text === null) return;
     const closed = failure.refresh ? () => void reloadAround(path) : undefined;
-    useMenuStore.getState().showDialog({ kind: 'notice', title, text: failure.text, closed });
+    showFailureNotice(title, failure.text, error.code, closed);
+  };
+
+  /**
+   * The notice of an include or refresh without the embedding model (MVP spec
+   * "모델 없이 검색 대상에 포함할 때"): "모델 내려받기" closes it, opens the panel
+   * if it is closed, and starts the download, whose progress the panel shows.
+   */
+  const showModelNeeded = (title: string, call: 'include' | 'refresh') => {
+    useMenuStore.getState().showDialog({
+      kind: 'notice',
+      title,
+      text: [modelNeededText(call), modelSizeLine(modelsTotalBytes())],
+      action: {
+        label: '모델 내려받기',
+        run: () => {
+          const ui = useUiStore.getState();
+          if (!ui.panelOpen) ui.togglePanel();
+          void useModelStore.getState().install();
+        },
+      },
+    });
   };
 
   /** Reads the open folder again, and the folder that holds `path` if it is expanded in the list. */

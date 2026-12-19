@@ -6,10 +6,15 @@ import { Icon } from '../Icon';
 import { IndexNotice } from '../search-scope/IndexNotice';
 import { useAssistantStore } from '../store/assistant-store';
 import { useBrowserStore } from '../store/browser-store';
+import { useModelStore } from '../store/model-store';
 import { useUiStore } from '../store/ui-store';
 import { Composer } from './Composer';
 import { HistoryView } from './HistoryView';
+import { modelNotice } from './model-notice';
+import { ModelNotice } from './ModelNotice';
 import { TurnView } from './TurnView';
+
+const NONE: string[] = [];
 
 /**
  * The folder line under the panel head: `홈 › ai-finder 및 하위 폴더에서 찾아요`.
@@ -22,8 +27,13 @@ function scopeLabel(path: string, homePath: string | undefined): string {
   return `${names.join(' › ')} 및 하위 폴더에서 찾아요`;
 }
 
-function Welcome({ folderName }: { folderName: string }) {
-  const suggestions = useAssistantStore((state) => state.suggestions);
+/**
+ * The greeting, the suggested questions, and the drop hint. Before the models
+ * are downloaded the questions and the hint are left out: they lead to a
+ * question, which cannot be asked yet.
+ */
+function Welcome({ folderName, modelsReady }: { folderName: string; modelsReady: boolean }) {
+  const suggestions = useAssistantStore((state) => (modelsReady ? state.suggestions : NONE));
   const ask = useAssistantStore((state) => state.ask);
   return (
     <div id="welcome">
@@ -40,7 +50,7 @@ function Welcome({ folderName }: { folderName: string }) {
           </button>
         ))}
       </div>
-      <p className="drop-hint">
+      <p className="drop-hint" hidden={!modelsReady}>
         <Icon name="clip" />
         파일이나 폴더를 이 패널로 끌어오면 그 항목부터 살펴봐요.
       </p>
@@ -63,6 +73,9 @@ export function Panel() {
   const conversation = useAssistantStore((state) => state.conversation);
   const turns = useAssistantStore((state) => state.turns);
   const historyOpen = useAssistantStore((state) => state.historyOpen);
+  // Until both models are ready the install notice takes the notice place first.
+  const notice = modelNotice(useModelStore((state) => state.statuses));
+  const modelsReady = notice === null;
   const [dropReady, setDropReady] = useState(false);
   const queryRef = useRef<HTMLTextAreaElement>(null);
 
@@ -115,7 +128,8 @@ export function Panel() {
         .filter(Boolean)
         .join(' ')}
       onDragOver={(event) => {
-        if (!isItemDrag(event)) return;
+        // Without the models nothing can be asked about the item, so the panel takes no drop.
+        if (!modelsReady || !isItemDrag(event)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
         setDropReady(true);
@@ -172,21 +186,23 @@ export function Panel() {
         <Icon name="folder-line" />
         <span>{rootPath === undefined ? '' : scopeLabel(rootPath, homePath)}</span>
       </p>
-      {rootPath === undefined ? (
+      {notice ? (
+        <ModelNotice notice={notice} />
+      ) : rootPath === undefined ? (
         <div id="index-notice" className="index-notice" hidden></div>
       ) : (
         <IndexNotice folder={rootPath} />
       )}
       <HistoryView />
       <div id="thread">
-        {conversation === null && <Welcome folderName={folderName} />}
+        {conversation === null && <Welcome folderName={folderName} modelsReady={modelsReady} />}
         <div id="results">
           {turns.map((turn) => (
             <TurnView key={turn.key} turn={turn} rootName={rootName} />
           ))}
         </div>
       </div>
-      <Composer queryRef={queryRef} />
+      <Composer queryRef={queryRef} modelsReady={modelsReady} />
       <small className="composer-hint">Enter로 보내기 · Shift+Enter로 줄바꿈</small>
       <div className="drop-overlay" aria-hidden="true">
         <Icon name="clip" />

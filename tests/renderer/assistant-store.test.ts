@@ -3,6 +3,7 @@ import { createMockApi } from '../../src/preload/mock';
 import { progressText } from '../../src/renderer/panel/answer-turn';
 import { locateFile, useAssistantStore } from '../../src/renderer/store/assistant-store';
 import { useBrowserStore } from '../../src/renderer/store/browser-store';
+import { useModelStore } from '../../src/renderer/store/model-store';
 import type { AiFinderApi } from '../../src/shared/api';
 import type { AnswerEvent } from '../../src/shared/assistant';
 
@@ -153,7 +154,43 @@ describe('assistant store', () => {
     if (!turn) throw new Error('no turn');
     expect(turn.stage).toBe('failed');
     expect(progressText(turn, 'ai-finder')).toBe('모델을 내려받은 뒤에 물어볼 수 있어요.');
+    expect(turn.failureSettings).toBe(false);
     expect(useAssistantStore.getState().busy).toBe(false);
+  });
+
+  it('shows the install notice too when ask finds the models missing', async () => {
+    // The states were never read, as when models.status() failed.
+    useModelStore.setState({ statuses: null, installFailed: false });
+    stop = await start(createMockApi({ models: 'missing' }));
+
+    await useAssistantStore.getState().ask('질문');
+
+    expect(useModelStore.getState().statuses).toEqual({
+      embedding: { state: 'missing', totalBytes: 634_554_272 },
+      answer: { state: 'missing', totalBytes: 3_032_091_584 },
+    });
+  });
+
+  it.each([
+    ['darwin', 'access-denied', true],
+    ['win32', 'access-denied', false],
+    ['darwin', 'temporarily-unavailable', false],
+  ] as const)('on %s, %s gets 설정 열기 after the text: %s', async (platform, code, settings) => {
+    const api = createMockApi({ platform });
+    stop = await start({
+      ...api,
+      assistant: {
+        ...api.assistant,
+        ask: () => Promise.resolve({ ok: false, error: { code, message: code } }),
+      },
+    });
+    useModelStore.setState({ statuses: null, installFailed: false });
+
+    await useAssistantStore.getState().ask('질문');
+
+    expect(turns()[0]?.failureSettings).toBe(settings);
+    // Only model-not-installed brings the install notice.
+    expect(useModelStore.getState().statuses).toBeNull();
   });
 
   it('names the attachment when an attached item is gone, and keeps the new conversation unsaved', async () => {
@@ -406,14 +443,15 @@ describe('opening a source', () => {
     expect(spec.name).toBe('2026-12-06-ai-finder-mvp-design.md');
 
     await useAssistantStore.getState().revealSource(turn.key, spec.path);
+    // On macOS (the mock's platform) 설정 열기 follows the text.
     expect(useAssistantStore.getState().sourceErrors).toEqual({
-      [`${String(turn.key)}-1`]: '이 파일을 열 수 있는 권한이 없어요.',
+      [`${String(turn.key)}-1`]: { text: '이 파일을 열 수 있는 권한이 없어요.', settings: true },
     });
     expect(useBrowserStore.getState().view?.folder.path).toBe('/홈/ai-finder');
 
     await useAssistantStore.getState().openSource(turn.key, spec.path);
     expect(Object.values(useAssistantStore.getState().sourceErrors)).toEqual([
-      '이 파일을 열 수 있는 권한이 없어요.',
+      { text: '이 파일을 열 수 있는 권한이 없어요.', settings: true },
     ]);
     stop();
   });

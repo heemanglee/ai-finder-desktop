@@ -155,6 +155,16 @@ export function searchScopeFailure(
 }
 
 /**
+ * The first paragraph of the notice when `include` or `refresh` fails with
+ * `model-not-installed` (MVP spec "모델 없이 검색 대상에 포함할 때").
+ */
+export function modelNeededText(call: 'include' | 'refresh'): string {
+  return call === 'include'
+    ? '검색 모델을 내려받은 뒤에 검색 대상에 포함할 수 있어요.'
+    : '검색 모델을 내려받은 뒤에 검색 대상을 새로 고칠 수 있어요.';
+}
+
+/**
  * What the large folder confirmation does when 포함 (`searchScope.confirmJob`)
  * fails (MVP spec "독립 검증에서 정한 동작"):
  * - `field`: stays open with `text` under the dialog text. 포함 again retries.
