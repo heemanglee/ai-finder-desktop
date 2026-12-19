@@ -237,6 +237,50 @@ test.describe('editor', () => {
     await expect(editor(page)).toBeVisible();
   });
 
+  test('closing the confirmation hands the text back at once, so a selection made next stays', async ({
+    page,
+  }) => {
+    await editClaude(page);
+    // Closes the confirmation the given way and selects all of the text in the
+    // same task, then reports the selection after the dialog's close event.
+    const closeAndSelect = (how: 'escape' | 'cancel') =>
+      page.evaluate(async (way) => {
+        const confirmation = document.querySelector<HTMLDialogElement>('#close-confirm');
+        const field = document.querySelector<HTMLTextAreaElement>('#editor-text');
+        if (!confirmation || !field) throw new Error('no confirmation or text');
+        if (way === 'escape') {
+          confirmation.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+          );
+        } else {
+          confirmation.querySelector<HTMLButtonElement>('button[value="cancel"]')?.click();
+        }
+        const closedAtOnce = !confirmation.open;
+        field.select();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return {
+          closedAtOnce,
+          start: field.selectionStart,
+          end: field.selectionEnd,
+          length: field.value.length,
+        };
+      }, how);
+
+    for (const how of ['escape', 'cancel'] as const) {
+      // A cursor that is not a selection of all, so putting it back would show.
+      await content(page).evaluate((field: HTMLTextAreaElement) => {
+        field.setSelectionRange(4, 4);
+      });
+      await content(page).press('Escape');
+      await expect(confirm(page)).toBeVisible();
+      const after = await closeAndSelect(how);
+      expect(after).toEqual({ closedAtOnce: true, start: 0, end: after.length, length: 13 });
+      await expect(confirm(page)).toHaveCount(0);
+      await expect(editor(page)).toBeVisible();
+      await expect(content(page)).toBeFocused();
+    }
+  });
+
   test('an editor the browser closes on its own opens again with the edits, or finishes closing', async ({
     page,
   }) => {
