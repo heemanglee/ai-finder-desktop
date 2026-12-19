@@ -7,6 +7,14 @@ import type {
   ConversationSummary,
   Source,
 } from '../../shared/assistant';
+import {
+  FILE_KINDS,
+  type FolderScan,
+  type LatestFile,
+  fileKindOf,
+  isLater,
+  summarySentence,
+} from '../../shared/folder-summary-sentence';
 import type { Result } from '../../shared/result';
 import { fail, ok } from './result';
 import type { MockSearchScope } from './search-scope';
@@ -23,7 +31,8 @@ interface SavedConversation extends ConversationSummary {
 
 // The prototype's `searchFiles`, `answerFromSources`, `makeQuestions`, and `folderSummary`,
 // which stand in for search, answer generation, suggested questions, and the summary bar.
-// The wording matches the prototype so the reference images match.
+// The wording matches the prototype so the reference images match. The summary bar uses
+// main's sentence rules, which the prototype follows since AIF-64.
 
 interface Hit {
   node: MockNode;
@@ -191,20 +200,39 @@ export class MockAssistant {
     return [...new Set(questions)].slice(0, 3);
   }
 
-  /** The prototype's `folderSummary`: folder names and document names below the folder. */
+  /**
+   * The summary bar sentence by the rules main uses (MVP spec "요약 바"), from
+   * the sample tree: the folders right below with the number of items under
+   * each, the kinds of every file below, and the file changed last. The sample
+   * has no hidden items and no links, and is far below main's item limit.
+   */
   folderSummary(folder: MockNode): string {
-    const items = this.tree.descendants(folder.id);
-    if (!items.length) return '빈 폴더입니다.';
-    const groups = [...new Set(items.filter((node) => node.folder).map((node) => node.name))];
-    const topics = [
-      ...new Set(
-        items.filter((node) => !node.folder).map((node) => node.name.replace(/\.[^.]+$/, '')),
-      ),
-    ];
-    const parts: string[] = [];
-    if (groups.length) parts.push(`${groups.join(' · ')} 폴더`);
-    if (topics.length) parts.push(topics.join(', '));
-    return parts.join('에 걸쳐 ') + (topics.length ? ' 자료가 있습니다.' : '가 있습니다.');
+    const scan: FolderScan = {
+      subfolders: this.tree
+        .children(folder.id)
+        .filter((node) => node.folder)
+        .map((node) => ({ name: node.name, itemCount: this.tree.descendants(node.id).length })),
+      kindCounts: FILE_KINDS.map(() => 0),
+      hasFiles: false,
+      latest: undefined,
+      truncated: false,
+    };
+    const depthOfFolder = this.tree.ancestors(folder.id).length;
+    for (const node of this.tree.descendants(folder.id)) {
+      if (node.folder) continue;
+      scan.hasFiles = true;
+      const kind = fileKindOf(node.name);
+      if (kind !== undefined) scan.kindCounts[kind] = (scan.kindCounts[kind] ?? 0) + 1;
+      const below = this.tree.ancestors(node.id).slice(depthOfFolder);
+      const candidate: LatestFile = {
+        name: node.name,
+        modifiedMs: Date.parse(node.modifiedAt),
+        relativePath: below.map((item) => item.name).join('/'),
+        depth: below.length,
+      };
+      if (isLater(candidate, scan.latest)) scan.latest = candidate;
+    }
+    return summarySentence(scan);
   }
 
   /** Attached items first, then every file below the conversation's folder. */

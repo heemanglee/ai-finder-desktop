@@ -23,6 +23,12 @@ export interface MockApiOptions {
   models?: 'ready' | 'missing';
   /** The OS the renderer sees. Defaults to `darwin`, the OS of the reference images. */
   platform?: AppPlatform;
+  /**
+   * How long `folderSummary` takes to answer, as on a drive whose cache is
+   * empty (query `summary=slow`: 3,000 ms). A newer request ends the one
+   * before it with `cancelled`, as main does. Defaults to 0: no timer.
+   */
+  summaryDelayMs?: number;
 }
 
 /**
@@ -69,6 +75,7 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
 
   // Every call resolves without a timer, as an IPC reply would, so a paused clock does not hold it.
   const resolve = <T>(result: Result<T>) => Promise.resolve(result);
+  const summaries = createSummaryReplies(options.summaryDelayMs ?? 0);
 
   return {
     platform: options.platform ?? 'darwin',
@@ -115,7 +122,9 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
       suggestedQuestions: (folderPath) =>
         resolve(folderAt(folderPath, (folder) => assistant.suggestedQuestions(folder))),
       folderSummary: (folderPath) =>
-        resolve(folderAt(folderPath, (folder): string | null => assistant.folderSummary(folder))),
+        summaries.answer(
+          folderAt(folderPath, (folder): string | null => assistant.folderSummary(folder)),
+        ),
       conversations: () => resolve(ok(assistant.conversations())),
       conversation: (id) => resolve(assistant.conversation(id)),
     },
@@ -135,6 +144,32 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
             ? fail('invalid-input', 'Windows has no Full Disk Access settings.')
             : ok(null),
         ),
+    },
+  };
+}
+
+/**
+ * Replies to `folderSummary`. The sentence is made when it is asked, and with
+ * a delay it comes that much later. A newer request ends the one waiting
+ * before it with `cancelled` at once (preload API "폴더 요약", 동작 3).
+ */
+function createSummaryReplies(delayMs: number) {
+  let waiting: (() => void) | undefined;
+  return {
+    answer(result: Result<string | null>): Promise<Result<string | null>> {
+      waiting?.();
+      waiting = undefined;
+      if (delayMs <= 0) return Promise.resolve(result);
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          waiting = undefined;
+          resolve(result);
+        }, delayMs);
+        waiting = () => {
+          clearTimeout(timer);
+          resolve(fail('cancelled', 'A newer folderSummary request replaced this one.'));
+        };
+      });
     },
   };
 }
