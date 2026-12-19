@@ -1,15 +1,19 @@
 import { create } from 'zustand';
+import type { FileEntry } from '../../shared/files';
 
 /** The four ways the file view shows a folder, in toolbar order. */
 export type ViewMode = 'icons' | 'list' | 'columns' | 'gallery';
 
 /**
  * A file opened by double-click or Enter: text files in the app's editor, other
- * files in quick look (screen contract "선택과 열기"). AIF-23 draws both windows.
+ * files in quick look (screen contract "선택과 열기"). Space and the item menu's
+ * 훑어보기 open quick look too. src/renderer/document draws both windows.
  */
 export interface OpenedDocument {
   path: string;
   mode: 'editor' | 'quicklook';
+  /** The item as listed when it was opened. Quick look shows its kind, size, and date. */
+  entry: FileEntry;
 }
 
 interface UiState {
@@ -22,6 +26,8 @@ interface UiState {
   togglePanel: () => void;
   setViewMode: (viewMode: ViewMode) => void;
   openDocument: (document: OpenedDocument) => void;
+  /** Closes the editor or quick look. */
+  closeDocument: () => void;
 }
 
 export const useUiStore = create<UiState>()((set) => ({
@@ -36,5 +42,8 @@ export const useUiStore = create<UiState>()((set) => ({
   },
   openDocument: (openedDocument) => {
     set({ openedDocument });
+  },
+  closeDocument: () => {
+    set({ openedDocument: null });
   },
 }));

@@ -7,7 +7,7 @@ import { SearchMark } from '../SearchMark';
 import { useBrowserStore, type FolderView } from '../store/browser-store';
 import { useViewStore, type SubfolderListing } from '../store/view-store';
 import { focusItem, hasCommandKey, itemProps, moveBy } from './item-events';
-import { PreviewDetails, usePreviewText } from './Preview';
+import { PreviewDetails, usePreview } from './Preview';
 
 /** Arrow keys and Shift-click move through the open folder's column only. */
 const CURRENT_COLUMN = 'ul.column:last-of-type';
@@ -49,7 +49,7 @@ export function ColumnView({ view }: { view: FolderView }) {
   const chosen = selected.length === 1 ? selected[0] : undefined;
   const previewed =
     view.entries.find((entry) => entry.path === chosen && entry.kind === 'file') ?? null;
-  const text = usePreviewText(previewed);
+  const preview = usePreview(previewed);
 
   // Keeps the open column and the preview in sight, scrolled to the right end.
   useLayoutEffect(() => {
@@ -147,7 +147,7 @@ export function ColumnView({ view }: { view: FolderView }) {
             entry={previewed}
             mark={view.marks[previewed.path] ?? null}
             artSize={96}
-            text={text}
+            preview={preview}
           />
         </div>
       )}

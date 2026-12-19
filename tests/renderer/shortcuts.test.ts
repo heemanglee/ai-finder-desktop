@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { clickSelectMode, shortcutAction, shortcutLabel } from '../../src/renderer/shortcuts';
+import {
+  clickSelectMode,
+  isSaveKey,
+  shortcutAction,
+  shortcutLabel,
+} from '../../src/renderer/shortcuts';
 
 const press = (
   key: string,
@@ -99,5 +104,30 @@ describe('clickSelectMode (AIF-18)', () => {
     expect(clickSelectMode(click({ shift: true }), 'darwin')).toBe('range');
     expect(clickSelectMode(click({ shift: true }), 'win32')).toBe('range');
     expect(clickSelectMode(click({}), 'darwin')).toBe('only');
+  });
+});
+
+describe('isSaveKey (AIF-23)', () => {
+  const keyPress = (key: string, modifiers: Partial<KeyboardEvent> = {}) => ({
+    key,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...modifiers,
+  });
+
+  it('is ⌘S on macOS and Ctrl+S on Windows', () => {
+    expect(isSaveKey(keyPress('s', { metaKey: true }), 'darwin')).toBe(true);
+    expect(isSaveKey(keyPress('s', { ctrlKey: true }), 'darwin')).toBe(false);
+    expect(isSaveKey(keyPress('s', { ctrlKey: true }), 'win32')).toBe(true);
+    expect(isSaveKey(keyPress('s', { metaKey: true }), 'win32')).toBe(false);
+  });
+
+  it('works with a Korean input source and ignores other keys and modifiers', () => {
+    expect(isSaveKey(keyPress('ㄴ', { metaKey: true, code: 'KeyS' }), 'darwin')).toBe(true);
+    expect(isSaveKey(keyPress('s'), 'darwin')).toBe(false);
+    expect(isSaveKey(keyPress('s', { metaKey: true, shiftKey: true }), 'darwin')).toBe(false);
+    expect(isSaveKey(keyPress('a', { metaKey: true, code: 'KeyA' }), 'darwin')).toBe(false);
   });
 });

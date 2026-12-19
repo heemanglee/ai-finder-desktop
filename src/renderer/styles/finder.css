@@ -883,6 +883,14 @@ dialog select {
   color: var(--color-text-on-accent);
   box-shadow: none;
 }
+/* 편집 창 저장 확인: 제목에 긴 파일 이름이 들어가므로 아무 곳에서나 줄을 바꾼다. "저장 안 함"은 왼쪽에 떼어 둔다. */
+#close-confirm h2 {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+#close-confirm .discard {
+  margin-right: auto;
+}
 /* Not in the prototype: a failed confirm (검색 대상에서 제거) shows under the text and the dialog stays open. */
 dialog p.dialog-error {
   margin-top: 8px;
@@ -1751,4 +1759,154 @@ aside {
   height: 13px;
   flex: none;
   color: var(--color-warning);
+}
+
+/* ---------- 편집 창과 훑어보기: 텍스트 길이와 관계없이 크기 고정, 내용은 안에서 스크롤 ---------- */
+.doc-window,
+.quicklook {
+  width: var(--doc-window-width);
+  height: var(--doc-window-height);
+  padding: 0;
+  border-radius: var(--radius-panel);
+  background: var(--color-window-bg);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+.doc-window[open],
+.quicklook {
+  display: flex;
+  flex-direction: column;
+}
+.doc-window form {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.quicklook {
+  position: fixed;
+  z-index: 20;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.doc-bar {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  background: var(--color-sidebar-bg);
+  border-bottom: 1px solid var(--color-separator);
+}
+.doc-bar strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-body);
+}
+.doc-bar .icon-button {
+  width: 26px;
+  height: 26px;
+}
+.doc-bar-icon {
+  display: inline-flex;
+}
+.doc-state {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-small);
+}
+.doc-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.doc-text {
+  margin: 0;
+  padding: 20px 24px;
+  font: var(--font-size-body) / 1.7 var(--font-family-base);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.doc-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  text-align: center;
+}
+.doc-empty .preview-meta {
+  width: 260px;
+}
+#editor-text {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 20px 24px;
+  border: 0;
+  outline: none;
+  resize: none;
+  font: var(--font-size-body) / 1.7 var(--font-family-base);
+  color: var(--color-text);
+}
+.doc-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-separator);
+}
+.doc-footer small {
+  flex: 1;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+}
+.doc-footer button {
+  min-width: 72px;
+  height: 26px;
+  padding: 0 12px;
+  background: var(--color-capsule-bg);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-capsule);
+}
+.doc-footer button.primary {
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  box-shadow: none;
+}
+
+/* Not in the prototype: a failed save shows in place of the character count, and the editor stays open. */
+.doc-footer small.doc-failure {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text);
+}
+.doc-failure .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--color-warning);
+}
+
+/* Not in the prototype, whose samples have no pictures: thumbnails of images and PDFs (files.preview). */
+.doc-image {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 24px;
+}
+.doc-image img,
+.preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-small);
+  box-shadow: var(--shadow-card);
 }

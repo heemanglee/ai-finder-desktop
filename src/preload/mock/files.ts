@@ -40,14 +40,15 @@ export class MockFiles {
 
   /**
    * The rules of main's `files.preview`: the first 4,096 bytes of a text file,
-   * without a character cut off at the end, and `none` for other files. The
-   * sample holds no image data, so images and PDFs give `none`, as main does
-   * when the OS makes no thumbnail.
+   * without a character cut off at the end, the sample's thumbnail of an image
+   * or a PDF, and `none` for other files. Images and PDFs without a thumbnail
+   * give `none`, as main does when the OS makes none.
    */
   preview(path: string): Result<FilePreview> {
     const node = this.tree.find(path);
     if (!node) return fail('not-found', `No file at ${path}.`, path);
     if (node.folder) return fail('invalid-input', `${path} is a folder.`, path);
+    if (node.thumbnail) return ok({ kind: 'image', dataUrl: node.thumbnail });
     if (!PREVIEW_TEXT_EXTENSIONS.has(extensionOf(node.name))) return ok({ kind: 'none' });
     const start = new TextEncoder().encode(node.body).subarray(0, PREVIEW_TEXT_BYTES);
     return ok({ kind: 'text', text: new TextDecoder().decode(start, { stream: true }) });
@@ -179,6 +180,7 @@ export class MockFiles {
     const copy = source.folder
       ? this.tree.addFolder(parent, name, source.modifiedAt)
       : this.tree.addFile(parent, name, source.size, source.modifiedAt, source.body);
+    if (source.thumbnail) copy.thumbnail = source.thumbnail;
     for (const child of this.tree.children(source.id)) this.copyNode(child, copy.id, child.name);
     return copy;
   }

@@ -213,30 +213,79 @@ describe('column view and preview', () => {
     expect(columns[ROOT]?.marks[DOCS]).toEqual({ state: 'indexed' });
   });
 
-  it('reads the text of a text file for the preview, and nothing for other items', async () => {
+  it('shows the start of a text file and a thumbnail from files.preview, and nothing for folders', async () => {
     await openStart();
     const { loadPreview } = useViewStore.getState();
 
     await loadPreview(entryAt(README));
     expect(useViewStore.getState().preview).toMatchObject({ path: README });
-    expect(useViewStore.getState().preview?.text).toMatch(/^AI Finder is a local file browser/);
+    expect(useViewStore.getState().preview?.body).toMatchObject({
+      kind: 'text',
+      text: expect.stringMatching(/^AI Finder is a local file browser/) as unknown,
+    });
 
     await loadPreview(entryAt(DOCS));
     expect(useViewStore.getState().preview).toBeNull();
-    await loadPreview({ ...entryAt(README), size: 10 * 1024 * 1024 });
+
+    // The sample photo has a thumbnail (AIF-23).
+    const photo = '/홈/여행/사진/성산일출봉.png';
+    await loadPreview({ ...entryAt(README), name: '성산일출봉.png', path: photo });
+    expect(useViewStore.getState().preview).toMatchObject({
+      path: photo,
+      body: {
+        kind: 'image',
+        dataUrl: expect.stringMatching(/^data:image\/png;base64,/) as unknown,
+      },
+    });
+  });
+
+  it('shows only the details when files.preview gives none, fails, or rejects', async () => {
+    const api = createMockApi();
+    let preview: AiFinderApi['files']['preview'] = () =>
+      Promise.resolve({ ok: true, value: { kind: 'none' } });
+    await openStart({
+      ...api,
+      files: { ...api.files, preview: (path) => preview(path) },
+    });
+    const { loadPreview } = useViewStore.getState();
+
+    await loadPreview(entryAt(README));
+    expect(useViewStore.getState().preview).toBeNull();
+
+    preview = () =>
+      Promise.resolve({ ok: false, error: { code: 'access-denied', message: 'denied' } });
+    await loadPreview(entryAt(README));
+    expect(useViewStore.getState().preview).toBeNull();
+
+    preview = () => Promise.reject(new Error('No handler'));
+    await loadPreview(entryAt(README));
     expect(useViewStore.getState().preview).toBeNull();
   });
 
-  it('shows no text when main cannot read the file', async () => {
+  it('keeps the preview of the file asked for last', async () => {
     const api = createMockApi();
+    let release: () => void = () => undefined;
     await openStart({
       ...api,
-      files: { ...api.files, readText: () => Promise.reject(new Error('No handler')) },
+      files: {
+        ...api.files,
+        preview: async (path) => {
+          if (path === README) await new Promise<void>((resolve) => (release = resolve));
+          return api.files.preview(path);
+        },
+      },
     });
+    const { loadPreview } = useViewStore.getState();
 
-    await useViewStore.getState().loadPreview(entryAt(README));
+    const slow = loadPreview(entryAt(README));
+    await loadPreview(entryAt(CLAUDE));
+    release();
+    await slow;
 
-    expect(useViewStore.getState().preview).toBeNull();
+    expect(useViewStore.getState().preview).toMatchObject({
+      path: CLAUDE,
+      body: { kind: 'text', text: '@AGENTS.md' },
+    });
   });
 });
 
@@ -256,13 +305,26 @@ describe('opening items', () => {
     const { open } = useViewStore.getState();
 
     open(entryAt(CLAUDE));
-    expect(useUiStore.getState().openedDocument).toEqual({ path: CLAUDE, mode: 'editor' });
+    expect(useUiStore.getState().openedDocument).toEqual({
+      path: CLAUDE,
+      mode: 'editor',
+      entry: entryAt(CLAUDE),
+    });
 
-    open({ ...entryAt(CLAUDE), name: '항공권 영수증.pdf', path: '/홈/여행/항공권 영수증.pdf' });
+    const pdf = {
+      ...entryAt(CLAUDE),
+      name: '항공권 영수증.pdf',
+      path: '/홈/여행/항공권 영수증.pdf',
+    };
+    open(pdf);
     expect(useUiStore.getState().openedDocument).toEqual({
       path: '/홈/여행/항공권 영수증.pdf',
       mode: 'quicklook',
+      entry: pdf,
     });
+
+    useUiStore.getState().closeDocument();
+    expect(useUiStore.getState().openedDocument).toBeNull();
   });
 });
 
