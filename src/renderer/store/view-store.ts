@@ -239,12 +239,14 @@ export const useViewStore = create<ViewState>()((set, get) => ({
 
 /**
  * Opening another folder clears the selection and the expanded rows, as in the
- * prototype. Reading the same folder again (AIF-50) keeps the selection of the
- * items that are still there.
+ * prototype. So does a folder that can no longer be read: its list is gone
+ * (MVP spec "열린 폴더를 읽지 못할 때"). Reading the same folder again (AIF-50)
+ * keeps the selection of the items that are still there.
  */
 useBrowserStore.subscribe((state, previous) => {
   const folder = state.view?.folder.path;
-  if (folder !== previous.view?.folder.path) {
+  const unreadable = state.error !== null && state.error !== previous.error;
+  if (folder !== previous.view?.folder.path || unreadable) {
     generation += 1;
     useViewStore.setState({ selected: [], focus: null, anchor: null, expanded: {} });
     return;

@@ -326,6 +326,31 @@ article {
 #empty:empty {
   display: none;
 }
+/* 열린 폴더를 읽지 못할 때(AIF-36): 이유, 해결 방법, 버튼(다시 시도)을 빈 폴더 문구 자리에 쌓는다. */
+#empty .empty-title,
+#empty .empty-help {
+  display: block;
+  margin: 0 auto;
+  max-width: 360px;
+}
+#empty .empty-title {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-medium);
+}
+#empty .empty-help {
+  margin-top: 4px;
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+}
+#empty .empty-action {
+  margin-top: 12px;
+  height: 26px;
+  padding: 0 12px;
+  background: var(--color-capsule-bg);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-capsule);
+  color: var(--color-text);
+}
 
 /* 파일·폴더 아이콘과 인덱싱 표시 */
 .file-icon {

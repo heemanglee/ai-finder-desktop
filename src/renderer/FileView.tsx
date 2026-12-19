@@ -1,3 +1,5 @@
+import { aiFinder } from './api';
+import { type FolderFailure, folderFailure } from './folder-failure';
 import { Icon } from './Icon';
 import { type SummaryBar, useBrowserStore } from './store/browser-store';
 import { useUiStore } from './store/ui-store';
@@ -10,8 +12,22 @@ import { ListView } from './views/ListView';
 export function FileView() {
   const view = useBrowserStore((state) => state.view);
   const summary = useBrowserStore((state) => state.summary);
+  const error = useBrowserStore((state) => state.error);
   const viewMode = useUiStore((state) => state.viewMode);
   if (!view) return null;
+
+  // A folder that cannot be read shows why in place of the list, in every view mode.
+  const failure = error && folderFailure(error.code, aiFinder().platform);
+  if (failure) {
+    const path = view.folder.path;
+    // Opening the same folder reads it again, without a history entry.
+    return (
+      <FolderFailureView
+        failure={failure}
+        onRetry={() => void useBrowserStore.getState().openFolder(path)}
+      />
+    );
+  }
 
   // The column view still shows its columns for an empty folder, as in the prototype.
   const empty = view.entries.length === 0 && viewMode !== 'columns';
@@ -26,6 +42,34 @@ export function FileView() {
         {!empty && viewMode === 'gallery' && <GalleryView view={view} />}
       </div>
       <p id="empty">{empty ? '빈 폴더입니다.' : ''}</p>
+    </>
+  );
+}
+
+/**
+ * Why the open folder is not listed, in the place of "빈 폴더입니다." (`#empty`),
+ * with the fix below it. There is no summary bar: the store hides it for a
+ * folder it cannot read.
+ */
+export function FolderFailureView({
+  failure,
+  onRetry,
+}: {
+  failure: FolderFailure;
+  onRetry: () => void;
+}) {
+  return (
+    <>
+      <div id="view" className="view" />
+      <p id="empty">
+        <span className="empty-title">{failure.title}</span>
+        {failure.help && <span className="empty-help">{failure.help}</span>}
+        {failure.retry && (
+          <button type="button" className="empty-action" onClick={onRetry}>
+            다시 시도
+          </button>
+        )}
+      </p>
     </>
   );
 }
