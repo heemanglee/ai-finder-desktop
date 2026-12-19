@@ -8,6 +8,7 @@ import { useAssistantStore } from '../store/assistant-store';
 import { useBrowserStore } from '../store/browser-store';
 import { useUiStore } from '../store/ui-store';
 import { Composer } from './Composer';
+import { HistoryView } from './HistoryView';
 import { TurnView } from './TurnView';
 
 /**
@@ -176,10 +177,7 @@ export function Panel() {
       ) : (
         <IndexNotice folder={rootPath} />
       )}
-      {/* The conversation history (AIF-40) fills this view. */}
-      <div id="history-view" hidden={!historyOpen}>
-        <h2>대화 기록</h2>
-      </div>
+      <HistoryView />
       <div id="thread">
         {conversation === null && <Welcome folderName={folderName} />}
         <div id="results">
