@@ -68,7 +68,8 @@ jobs:
           AIF_SCALE: '1'
           ELECTRON_RUN_AS_NODE: '1'
       # The indexing worker of the built app is an Electron utility process, which the
-      # unit tests do not run in. pdfjs failed only there (AIF-71). The other Electron
-      # tests need the models and run locally.
+      # unit tests do not run in. pdfjs failed only there (AIF-71). These tests check
+      # that the worker opens PDFs and reads their text, Korean-only fonts included,
+      # without the models. The other Electron tests need the models and run locally.
       - name: PDFs in the built app's indexing worker
         run: npx electron-vite build && npx playwright test -c playwright.electron.config.ts tests/electron/pdf.spec.ts

@@ -100,7 +100,12 @@ async function loadPdfJs(): Promise<PdfJs> {
 /** The text layer of every page. Pages are separated by a blank line. */
 async function pdfText(bytes: Uint8Array): Promise<string | { skip: SkipReason }> {
   // The legacy build runs in Node without a DOM. It is loaded on first use.
-  pdfjs ??= loadPdfJs();
+  pdfjs ??= loadPdfJs().catch((error: unknown) => {
+    // A failed load is not kept, or every later PDF in this worker would fail
+    // with it. The next PDF loads pdfjs again.
+    pdfjs = undefined;
+    throw error;
+  });
   const { getDocument } = await pdfjs;
   // pdfjs takes over the buffer and rejects Node Buffers, so it gets a plain Uint8Array copy.
   const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0 });

@@ -90,6 +90,44 @@ test('the worker of the built app opens a PDF without the models', async () => {
   }
 });
 
+// Runs in CI on macOS and Windows: whether the worker reads the text of a PDF,
+// including one whose only font is Korean. A stand-in model file passes main's
+// check, and the worker fails to load it only once a document has text to embed.
+// So the job fails at the embedding step with no document skipped. Before the fix
+// pdfjs threw in this process and each PDF was skipped as "unreadable".
+test('the worker of the built app reads the text of PDFs up to the embedding step', async () => {
+  test.setTimeout(120_000);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aif-e2e-pdf-')));
+  const userData = join(dir, 'user-data');
+  mkdirSync(join(userData, 'models'), { recursive: true });
+  writeFileSync(join(userData, 'models', EMBEDDING_MODEL_FILE), 'not a GGUF model');
+  // One PDF a folder: a job stops at its first document with text.
+  const pdfs = ['arial-first.pdf', 'apple-sd-gothic-neo-only.pdf'].map((name, i) => {
+    const folder = join(dir, `docs-${String(i)}`);
+    mkdirSync(folder);
+    const path = join(folder, `자료 ${String(i)}.pdf`);
+    copyFileSync(fixture(name), path);
+    return { folder, path };
+  });
+
+  const app = await launch(userData);
+  try {
+    for (const { folder, path } of pdfs) {
+      const events = await include(app, folder);
+      expect(skippedOf(events), path).toEqual([]);
+      expect(events.filter((e) => e.type === 'document-started')).toMatchObject([{ path }]);
+      // The stand-in model is what failed: node-llama-cpp read its header.
+      expect(events.at(-1)).toMatchObject({
+        type: 'failed',
+        message: expect.stringContaining('GGUF'),
+      });
+    }
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a folder with PDFs is published and a PDF is a body source of a question', async () => {
   test.skip(
     !embeddingModel || !answerModel,

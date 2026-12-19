@@ -26,7 +26,8 @@ afterEach(async () => {
 });
 
 it('skips a document whose extraction throws as unreadable and publishes the rest', async () => {
-  harness = new Harness();
+  const log: string[] = [];
+  harness = new Harness({ log: (message) => log.push(message) });
   harness.write('a.md', '분기 예산 회의록');
   harness.write('b.md', '추출 오류를 내는 문서');
   harness.write('c.txt', '출장 경비 정산');
@@ -49,4 +50,8 @@ it('skips a document whose extraction throws as unreadable and publishes the res
     done: 3,
     skipped: [{ path: harness.path('b.md'), reason: 'unreadable' }],
   });
+  // The cause is kept with the path, without the document's text.
+  expect(log).toEqual([
+    `Could not read the text of ${harness.path('b.md')}: No "GlobalWorkerOptions.workerSrc" specified.`,
+  ]);
 });
