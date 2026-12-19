@@ -284,7 +284,9 @@ export function ActivityPopover() {
       if (!inside) closePopover();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      // Esc in a dialog over the popover closes only the dialog.
+      // Esc in a dialog over the popover closes only the dialog. The dialog
+      // closes itself on keydown and stops the key there (Dialog.tsx), as it
+      // has left the store by the time this listener would run.
       if (event.key === 'Escape' && !useMenuStore.getState().dialog) closePopover();
     };
     document.addEventListener('click', onClick);

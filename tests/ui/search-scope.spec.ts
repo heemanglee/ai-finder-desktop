@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { afterClose, openRenameOnClose } from './open-on-close';
 
 // The search scope screen (AIF-35) with the mock preload: failed calls show a
 // notice or a line under the remove dialog, and the popover opens only for a
@@ -89,6 +90,24 @@ test('keeps the remove dialog open with the failure under its text, and retries 
   await expect(status(page)).toBeHidden();
 });
 
+test('closes only the remove dialog opened from the popover on Esc', async ({ page }) => {
+  await failScope(page, 'exclude', 'internal', 0);
+  await status(page).click();
+  await popover(page).getByRole('button', { name: '‘ai-finder’ 검색 대상에서 제거' }).click();
+  const confirm = page.getByRole('dialog').filter({ hasText: '파일 자체는 지우지 않아요.' });
+  await expect(confirm).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(confirm).toBeHidden();
+  await expect(popover(page)).toBeVisible();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  await expect(popover(page)).toBeVisible();
+  expect(await callCount(page)).toBe(0);
+  // The next Esc, with no dialog, closes the popover.
+  await page.keyboard.press('Escape');
+  await expect(popover(page)).toBeHidden();
+});
+
 test('lists ended jobs newest first and scrolls inside the popover when they do not fit', async ({
   page,
 }) => {
@@ -151,4 +170,57 @@ test('shows the new path of an included item after 이름 변경', async ({ page
 
   await expect(included.getByRole('button', { name: '‘project’ 위치로 이동' })).toBeVisible();
   await expect(included.getByRole('button', { name: '‘ai-finder’ 위치로 이동' })).toBeHidden();
+});
+
+test.describe('the large folder confirmation', () => {
+  /**
+   * Includes 자료 보관함, which the mock asks to confirm after 400ms, counts
+   * searchScope.cancelJob calls, and returns the confirmation.
+   */
+  async function confirmation(page: Page) {
+    await page
+      .getByRole('navigation', { name: '사이드바' })
+      .getByRole('button', { name: '홈' })
+      .click();
+    await failScope(page, 'cancelJob', 'internal', 0);
+    await row(page, '자료 보관함').click({ button: 'right', position: { x: 90, y: 12 } });
+    await menuItem(page, '검색 대상에 포함').click();
+    await page.clock.runFor(400);
+    const confirm = page.getByRole('dialog').filter({
+      has: page.getByRole('heading', { name: '문서 2,400개를 검색 대상에 포함할까요?' }),
+    });
+    await expect(confirm).toBeVisible();
+    return confirm;
+  }
+
+  for (const how of ['escape', 'cancel'] as const) {
+    test(`cancels the job once on ${how === 'escape' ? 'Esc' : '취소'}, keeping the popover open`, async ({
+      page,
+    }) => {
+      const confirm = await confirmation(page);
+      await expect(popover(page)).toBeVisible();
+      if (how === 'escape') await page.keyboard.press('Escape');
+      else await confirm.getByRole('button', { name: '취소' }).click();
+
+      await expect(confirm).toBeHidden();
+      // Esc closes only the dialog over the popover (MVP spec "Esc").
+      await expect(popover(page)).toBeVisible();
+      await expect(popover(page).getByText('취소됨', { exact: true })).toBeVisible();
+      // Once the close event has come too.
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      expect(await callCount(page)).toBe(1);
+      await expect(popover(page)).toBeVisible();
+    });
+
+    test(`cancels the job once on ${how === 'escape' ? 'Esc' : '취소'} even when another dialog opens right after`, async ({
+      page,
+    }) => {
+      const confirm = await confirmation(page);
+      await openRenameOnClose(page, '여행', '__calls');
+      if (how === 'escape') await page.keyboard.press('Escape');
+      else await confirm.getByRole('button', { name: '취소' }).click();
+
+      expect(await afterClose(page)).toEqual({ opened: true, shown: '이름 변경', count: 1 });
+    });
+  }
 });

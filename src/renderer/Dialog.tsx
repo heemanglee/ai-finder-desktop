@@ -15,15 +15,27 @@ export function Dialog() {
   return dialog ? <DialogWindow key={dialog.id} request={dialog} /> : null;
 }
 
-function DialogWindow({ request }: { request: DialogRequest }) {
+function DialogWindow({ request }: { request: DialogRequest & { id: number } }) {
   const closeDialog = useMenuStore((state) => state.closeDialog);
-  const onClose = () => {
-    const confirmed = ref.current?.returnValue === 'ok';
-    closeDialog();
+  const ref = useRef<HTMLDialogElement>(null);
+  const finished = useRef(false);
+
+  /**
+   * Closes the dialog and runs what follows in the same task: `closed` of a
+   * notice, `cancelled` of a confirmation left without confirming. The close
+   * event comes in a later task, and a dialog opened in between replaces this
+   * one, which then never sees its close event, so 닫기 or 취소 lost what
+   * should follow (AIF-77). Only the store entry of this dialog is cleared, so
+   * a dialog its operation opened stays.
+   */
+  const finish = (confirmed: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
+    if (ref.current?.open) ref.current.close(confirmed ? 'ok' : 'cancel');
+    closeDialog(request.id);
     if (request.kind === 'notice') request.closed?.();
     if (request.kind === 'confirm' && !confirmed) request.cancelled?.();
   };
-  const ref = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement & HTMLSelectElement>(null);
   const okButton = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
@@ -50,16 +62,20 @@ function DialogWindow({ request }: { request: DialogRequest }) {
   }, [request.kind]);
 
   const onSubmit = (event: SubmitEvent<HTMLFormElement>) => {
-    const { submitter } = event.nativeEvent;
-    if (!(submitter instanceof HTMLButtonElement) || submitter.value !== 'ok') return;
-    // The dialog closes only once the operation has finished, so wait here.
+    // The dialog closes itself in `finish`, not by the form's dialog method.
     event.preventDefault();
+    const { submitter } = event.nativeEvent;
+    if (!(submitter instanceof HTMLButtonElement) || submitter.value !== 'ok') {
+      finish(false);
+      return;
+    }
+    // The dialog closes only once the operation has finished, so wait here.
     if (busy) return;
     setBusy(true);
     void submit(request, field.current?.value ?? '').then((message) => {
       setBusy(false);
       if (message === null) {
-        ref.current?.close('ok');
+        finish(true);
         return;
       }
       if (request.kind === 'confirm') setFailure(message);
@@ -75,7 +91,22 @@ function DialogWindow({ request }: { request: DialogRequest }) {
     <dialog
       id="dialog"
       ref={ref}
-      onClose={onClose}
+      onKeyDown={(event) => {
+        // Esc is 취소, closed here rather than by the browser so that what
+        // follows runs at once. A key that ends a composition stays the field's.
+        // The key stops here: `finish` has already cleared the dialog from the
+        // store, so the document's listeners, which run after React's root
+        // listener, would take it for an Esc with no dialog open and close the
+        // search scope popover under it too (MVP spec "Esc").
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        finish(false);
+      }}
+      // A close this dialog did not make counts as 취소.
+      onClose={() => {
+        finish(false);
+      }}
       aria-labelledby={request.kind === 'confirm' && request.labelled ? 'dialogTitle' : undefined}
     >
       <form

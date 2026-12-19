@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { afterClose, openRenameOnClose } from './open-on-close';
 
 // Right-click menus and their dialogs (AIF-20), with the mock preload, which starts in
 // ai-finder (in the search scope) and reports macOS.
@@ -427,6 +428,58 @@ test.describe('failure notice', () => {
     await expect(dialog).toBeHidden();
     await expect(row(page, 'CLAUDE.md')).toHaveCount(1);
   });
+
+  test('keeps the notice a failed 이동 opens from its dialog', async ({ page }) => {
+    await failCall(page, 'move', 'not-found');
+    await rightClick(page, 'CLAUDE.md');
+    await menuItem(page, '이동').click();
+    await page.getByRole('button', { name: '확인' }).click();
+    const notice = page.getByRole('dialog');
+    await expect(notice.getByRole('heading', { name: '이동' })).toBeVisible();
+    await expect(notice).toContainText(
+      '항목이나 대상 폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.',
+    );
+    await expect(notice.getByRole('button')).toHaveText(['닫기']);
+    // Still there once the move dialog's close event has come.
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await expect(notice.getByRole('button')).toHaveText(['닫기']);
+    await notice.getByRole('button', { name: '닫기' }).click();
+    await expect(notice).toBeHidden();
+  });
+
+  for (const how of ['escape', 'close'] as const) {
+    test(`reads the list again on ${how === 'escape' ? 'Esc' : '닫기'} even when another dialog opens right after`, async ({
+      page,
+    }) => {
+      // 기본 앱으로 열기 with not-found reads the list again once its notice closes.
+      await failCall(page, 'openWithDefaultApp', 'not-found');
+      await rightClick(page, 'CLAUDE.md');
+      await menuItem(page, '기본 앱으로 열기').click();
+      await expect(page.getByRole('dialog')).toContainText('파일을 찾을 수 없어요.');
+      await page.evaluate(() => {
+        const files = window.aiFinder.files as unknown as Record<
+          string,
+          (...args: unknown[]) => Promise<unknown>
+        >;
+        const listFolder = files.listFolder;
+        if (!listFolder) throw new Error('no files.listFolder');
+        const state = window as unknown as { __reads: number };
+        state.__reads = 0;
+        files.listFolder = (...args: unknown[]) => {
+          state.__reads += 1;
+          return listFolder.call(files, ...args);
+        };
+      });
+
+      const notice = page.getByRole('dialog');
+      await openRenameOnClose(page, 'AGENTS.md', '__reads');
+      if (how === 'escape') await page.keyboard.press('Escape');
+      else await notice.getByRole('button', { name: '닫기' }).click();
+
+      expect(await afterClose(page)).toEqual({ opened: true, shown: '이름 변경', count: 1 });
+      await expect(nameField(page)).toHaveValue('AGENTS.md');
+    });
+  }
 });
 
 test.describe('search scope items', () => {
