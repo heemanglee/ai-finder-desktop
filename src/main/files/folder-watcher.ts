@@ -36,7 +36,7 @@ export interface FolderWatcherOptions {
  * through `ReadDirectoryChangesW`; both give the changed item's name. When
  * the OS does not give a name, `name` is null.
  */
-const watchWithFs: WatchFolderFn = (path, onChange, onError) => {
+export const watchWithFs: WatchFolderFn = (path, onChange, onError) => {
   const watcher: FSWatcher = fsWatch(path, { persistent: false }, (_type, name) => {
     onChange(name);
   });

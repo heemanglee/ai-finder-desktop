@@ -1,0 +1,42 @@
+name: Diagnose folder watcher timing (AIF-78, temporary)
+
+on:
+  push:
+    branches: ['heemangdev/aif-78-**']
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    name: Windows run ${{ matrix.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Full suite three times (the load of the failing runs)
+        shell: bash
+        env:
+          AIF_SCALE: '1'
+          AIF_WATCH_DIAG: '1'
+        run: |
+          for i in 1 2 3; do
+            npx vitest run --silent=false > "full-$i.log" 2>&1 || echo "full run $i failed"
+            grep -E "folder-watcher steps|within a second|Test Files" "full-$i.log" || true
+          done
+      - name: The timing test alone, 20 times
+        shell: bash
+        env:
+          AIF_WATCH_DIAG: '1'
+        run: |
+          for i in $(seq 1 20); do
+            npx vitest run tests/main/files/folder-watcher.test.ts -t "within a second" --silent=false 2>&1 | grep -E "folder-watcher steps|×|AssertionError" || true
+          done

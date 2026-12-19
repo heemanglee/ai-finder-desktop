@@ -1,7 +1,11 @@
 import { appendFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FolderWatcher, type WatchFolderFn } from '../../../src/main/files/folder-watcher';
+import {
+  FolderWatcher,
+  watchWithFs,
+  type WatchFolderFn,
+} from '../../../src/main/files/folder-watcher';
 import type { FolderChange } from '../../../src/shared/files';
 import { removeFolder, tempFolder } from './helpers';
 import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
@@ -272,7 +276,20 @@ describe('FolderWatcher on the real file system', () => {
   let root: string;
   let folder: string;
   let events: { change: FolderChange; at: number }[];
+  /** Every change the OS reported, before the watcher filters and batches them. */
+  let raw: { name: string | null; at: number }[];
   let watcher: FolderWatcher;
+
+  /** The real `fs.watch`, recording when each change arrives from the OS. */
+  const recordingWatch: WatchFolderFn = (path, onChange, onError) =>
+    watchWithFs(
+      path,
+      (name) => {
+        raw.push({ name, at: performance.now() });
+        onChange(name);
+      },
+      onError,
+    );
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -286,18 +303,35 @@ describe('FolderWatcher on the real file system', () => {
     events = [];
   }
 
-  /** Runs a change and resolves with how long its event took. */
-  async function eventAfter(change: () => Promise<void>): Promise<number> {
+  /** The times of one change, in ms from its start. */
+  interface Step {
+    /** The file system call returned. */
+    done: number;
+    /** The OS changes that arrived until the event, with the item names. */
+    os: { name: string | null; at: number }[];
+    /** The watcher's event. */
+    event: number;
+  }
+
+  /** Runs a change and resolves with the times of its file system call and event. */
+  async function eventAfter(change: () => Promise<void>): Promise<Step> {
     const count = events.length;
+    const rawCount = raw.length;
     const start = performance.now();
     await change();
+    const done = performance.now() - start;
     await vi.waitFor(
       () => {
         expect(events.length).toBeGreaterThan(count);
       },
       { timeout: 5000, interval: 10 },
     );
-    return (events[count]?.at ?? Infinity) - start;
+    const event = (events[count]?.at ?? Infinity) - start;
+    const os = raw
+      .slice(rawCount)
+      .filter(({ at }) => at - start <= event)
+      .map(({ name, at }) => ({ name, at: Math.round(at - start) }));
+    return { done: Math.round(done), os, event: Math.round(event) };
   }
 
   beforeEach(async () => {
@@ -306,7 +340,10 @@ describe('FolderWatcher on the real file system', () => {
     await mkdir(join(folder, 'sub'), { recursive: true });
     await writeFile(join(folder, 'before.txt'), 'x');
     events = [];
-    watcher = new FolderWatcher((change) => events.push({ change, at: performance.now() }));
+    raw = [];
+    watcher = new FolderWatcher((change) => events.push({ change, at: performance.now() }), {
+      watch: recordingWatch,
+    });
   });
 
   afterEach(async () => {
@@ -319,19 +356,22 @@ describe('FolderWatcher on the real file system', () => {
     await quiet();
 
     // A pause between changes keeps each in its own batch. It is not part of the time measured.
-    const took: number[] = [];
-    took.push(await eventAfter(() => writeFile(join(folder, '새 문서.txt'), 'a')));
+    const steps: Record<string, Step> = {};
+    steps.create = await eventAfter(() => writeFile(join(folder, '새 문서.txt'), 'a'));
     await sleep(400);
-    took.push(
-      await eventAfter(() => rename(join(folder, '새 문서.txt'), join(folder, 'renamed.txt'))),
+    steps.rename = await eventAfter(() =>
+      rename(join(folder, '새 문서.txt'), join(folder, 'renamed.txt')),
     );
     await sleep(400);
-    took.push(await eventAfter(() => appendFile(join(folder, 'renamed.txt'), 'b')));
+    steps.change = await eventAfter(() => appendFile(join(folder, 'renamed.txt'), 'b'));
     await sleep(400);
-    took.push(await eventAfter(() => rm(join(folder, 'renamed.txt'))));
+    steps.delete = await eventAfter(() => rm(join(folder, 'renamed.txt')));
 
-    expect(took).toHaveLength(4);
-    expect(Math.max(...took)).toBeLessThan(1000);
+    // On a failure the message shows which change was late and where the time went.
+    const report = JSON.stringify(steps);
+    if (process.env.AIF_WATCH_DIAG) console.log(`folder-watcher steps ${report}`);
+    expect(Object.keys(steps)).toHaveLength(4);
+    expect(Math.max(...Object.values(steps).map(({ event }) => event)), report).toBeLessThan(1000);
     expect(events.every(({ change }) => change.path === folder)).toBe(true);
   });
 
