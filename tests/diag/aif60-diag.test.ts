@@ -1,5 +1,13 @@
 // AIF-60 diagnostic only. Not for merging. Runs with AIF_DIAG=1 alongside the full suite.
-import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { rm } from 'node:fs/promises';
@@ -37,6 +45,59 @@ describe.runIf(on)('AIF-60 diagnostics', () => {
     log('mtime', { sameM, sameC, sameBoth, of: 300, deltas: [...deltas].slice(0, 20) });
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it('rename and remove of a folder whose files were just written and read', async () => {
+    const renames: number[] = [];
+    const removals: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      const dir = mkdtempSync(join(tmpdir(), 'aif-diag-'));
+      const a = join(dir, 'mnt', 'drive');
+      mkdirSync(join(a, 'sub'), { recursive: true });
+      writeFileSync(join(a, 'a.md'), '외장 드라이브 문서 하나');
+      writeFileSync(join(a, 'sub', 'b.md'), '외장 드라이브 문서 둘');
+      readFileSync(join(a, 'a.md'));
+      readFileSync(join(a, 'sub', 'b.md'));
+      let t = now();
+      renameSync(join(dir, 'mnt'), join(dir, 'unplugged'));
+      renames.push(Math.round(now() - t));
+      t = now();
+      await rm(join(dir, 'unplugged'), { recursive: true, maxRetries: 5 });
+      removals.push(Math.round(now() - t));
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+    const stats = (v: number[]) => {
+      const s = [...v].sort((x, y) => x - y);
+      return {
+        p50: s[Math.floor(s.length / 2)],
+        p95: s[Math.floor(s.length * 0.95)],
+        max: s.at(-1),
+        over500: s.filter((x) => x > 500).length,
+      };
+    };
+    log('rename-loop', { rename: stats(renames), rm: stats(removals) });
+  }, 120_000);
+
+  it('cmd dir spawn time while the suite runs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aif-diag-'));
+    const times: number[] = [];
+    const end = now() + 25_000;
+    while (now() < end) {
+      const t = now();
+      await readSystemHiddenNamesWithDir([dir], 60_000);
+      times.push(Math.round(now() - t));
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const s = [...times].sort((x, y) => x - y);
+    log('cmd-sampler', {
+      n: s.length,
+      p50: s[Math.floor(s.length / 2)],
+      p95: s[Math.floor(s.length * 0.95)],
+      max: s.at(-1),
+      over1000: s.filter((x) => x > 1000).length,
+      over2000: s.filter((x) => x > 2000).length,
+    });
+    rmSync(dir, { recursive: true, force: true });
+  }, 120_000);
 
   it('cmd dir spawn time', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'aif-diag-'));

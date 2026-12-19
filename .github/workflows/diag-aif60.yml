@@ -5,11 +5,12 @@ permissions:
   contents: read
 jobs:
   diag:
-    name: Diag windows ${{ matrix.rep }}
+    name: Diag windows defender ${{ matrix.defender }} ${{ matrix.rep }}
     strategy:
       fail-fast: false
       matrix:
-        rep: [1, 2, 3, 4, 5, 6, 7, 8]
+        rep: [1, 2, 3, 4]
+        defender: [on, off]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -18,6 +19,15 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Turn off real-time virus scanning
+        if: matrix.defender == 'off'
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled
+      - name: Show real-time virus scanning state
+        shell: pwsh
+        run: Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled
       - name: Full suite (Node) with durations
         continue-on-error: true
         run: npx vitest run --silent=false --reporter=default --reporter=json --outputFile=node.json
