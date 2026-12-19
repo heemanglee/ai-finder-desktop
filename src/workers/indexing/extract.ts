@@ -69,10 +69,38 @@ function decodeText(bytes: Uint8Array): string | { skip: SkipReason } {
 type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 let pdfjs: Promise<PdfJs> | undefined;
 
+/**
+ * Loads pdfjs so that it runs as it does in Node.
+ *
+ * pdfjs decides once, while its modules are evaluated, whether it runs in Node,
+ * and an Electron process whose `process.type` is not "browser" does not count.
+ * The indexing worker is a utility process (`process.type` is "utility"), so
+ * pdfjs took it for a web page: `getDocument` asked for a Web Worker script
+ * (`GlobalWorkerOptions.workerSrc`) and threw (AIF-71). `process.type` is hidden
+ * while both pdfjs modules load, so pdfjs takes the Node path the unit tests
+ * use. Its worker module is handed over in `globalThis.pdfjsWorker`, where
+ * pdfjs looks first, so it is not imported later, after `process.type` is back.
+ * In Node `process.type` does not exist and nothing is hidden.
+ */
+async function loadPdfJs(): Promise<PdfJs> {
+  const type = Object.getOwnPropertyDescriptor(process, 'type');
+  if (type) Reflect.deleteProperty(process, 'type');
+  try {
+    const [api, worker] = await Promise.all([
+      import('pdfjs-dist/legacy/build/pdf.mjs'),
+      import('pdfjs-dist/legacy/build/pdf.worker.mjs'),
+    ]);
+    (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker;
+    return api;
+  } finally {
+    if (type) Object.defineProperty(process, 'type', type);
+  }
+}
+
 /** The text layer of every page. Pages are separated by a blank line. */
 async function pdfText(bytes: Uint8Array): Promise<string | { skip: SkipReason }> {
   // The legacy build runs in Node without a DOM. It is loaded on first use.
-  pdfjs ??= import('pdfjs-dist/legacy/build/pdf.mjs');
+  pdfjs ??= loadPdfJs();
   const { getDocument } = await pdfjs;
   // pdfjs takes over the buffer and rejects Node Buffers, so it gets a plain Uint8Array copy.
   const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0 });

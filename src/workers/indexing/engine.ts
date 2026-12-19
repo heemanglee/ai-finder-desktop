@@ -7,7 +7,7 @@ import type { IncludedItem, IndexEvent, IndexJob, SkipReason } from '../../share
 import { isInTrash } from '../../shared/trash';
 import { chunkText } from './chunk';
 import { EMBEDDING_BATCH, type Embedder } from './embedder';
-import { documentKind, extractText, maxFileBytes } from './extract';
+import { documentKind, extractText, maxFileBytes, type Extraction } from './extract';
 import { nodeFileSystem, skipReasonOf, type FileSystem } from './file-system';
 import type { IndexStore, LiveFile } from './index-store';
 import type { FileChange } from './protocol';
@@ -705,7 +705,12 @@ export class IndexingEngine {
       return;
     }
     const contentHash = sha256(bytes);
-    const extraction = await extractText(doc.kind, bytes);
+    // A document whose text cannot be read is skipped on its own (MVP specification,
+    // "지원하지 않는 파일과 건너뜀 사유"); an error the extractor did not expect is no
+    // reason to fail the job and leave every other document unpublished.
+    const extraction = await extractText(doc.kind, bytes).catch((): Extraction => ({
+      skip: 'unreadable',
+    }));
     if ('skip' in extraction) {
       const live =
         this.store.liveFile(doc.key) ??

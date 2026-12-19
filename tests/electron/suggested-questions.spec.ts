@@ -138,15 +138,7 @@ test('every corpus folder asks questions whose first source card is their file',
   mkdirSync(join(userData, 'models'), { recursive: true });
   install(embeddingModel ?? '', join(userData, 'models', EMBEDDING_MODEL_FILE));
   install(answerModel ?? '', join(userData, 'models', ANSWER_MODEL_FILE));
-  // AIF_EVAL_SKIP_PDF=1 leaves the PDFs out of the copy: in the built app the
-  // indexing worker cannot read PDFs yet (pdfjs asks for
-  // GlobalWorkerOptions.workerSrc in a utility process), and the job fails.
-  const skipPdf = process.env.AIF_EVAL_SKIP_PDF === '1';
-  cpSync(evalCorpus ?? '', corpus, {
-    recursive: true,
-    preserveTimestamps: true,
-    filter: (source) => !(skipPdf && source.toLowerCase().endsWith('.pdf')),
-  });
+  cpSync(evalCorpus ?? '', corpus, { recursive: true, preserveTimestamps: true });
   // A folder outside the search scope with 5,000 files in 50 folders, for the
   // location questions' response time at the scan limit.
   for (let f = 0; f < 50; f++) {
