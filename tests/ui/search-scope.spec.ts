@@ -152,3 +152,94 @@ test('shows the new path of an included item after 이름 변경', async ({ page
   await expect(included.getByRole('button', { name: '‘project’ 위치로 이동' })).toBeVisible();
   await expect(included.getByRole('button', { name: '‘ai-finder’ 위치로 이동' })).toBeHidden();
 });
+
+test.describe('the large folder confirmation', () => {
+  /**
+   * Includes 자료 보관함, which the mock asks to confirm after 400ms, counts
+   * searchScope.cancelJob calls, and returns the confirmation.
+   */
+  async function confirmation(page: Page) {
+    await page
+      .getByRole('navigation', { name: '사이드바' })
+      .getByRole('button', { name: '홈' })
+      .click();
+    await failScope(page, 'cancelJob', 'internal', 0);
+    await row(page, '자료 보관함').click({ button: 'right', position: { x: 90, y: 12 } });
+    await menuItem(page, '검색 대상에 포함').click();
+    await page.clock.runFor(400);
+    const confirm = page.getByRole('dialog').filter({
+      has: page.getByRole('heading', { name: '문서 2,400개를 검색 대상에 포함할까요?' }),
+    });
+    await expect(confirm).toBeVisible();
+    return confirm;
+  }
+
+  for (const how of ['escape', 'cancel'] as const) {
+    test(`cancels the job once on ${how === 'escape' ? 'Esc' : '취소'}`, async ({ page }) => {
+      const confirm = await confirmation(page);
+      if (how === 'escape') await page.keyboard.press('Escape');
+      else await confirm.getByRole('button', { name: '취소' }).click();
+
+      await expect(confirm).toBeHidden();
+      // Esc closes the popover too.
+      if (!(await popover(page).isVisible())) await status(page).click();
+      await expect(popover(page).getByText('취소됨', { exact: true })).toBeVisible();
+      // Once the close event has come too.
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      expect(await callCount(page)).toBe(1);
+    });
+
+    test(`cancels the job once on ${how === 'escape' ? 'Esc' : '취소'} even when another dialog opens right after`, async ({
+      page,
+    }) => {
+      await confirmation(page);
+
+      // Closes the confirmation the given way and opens 이름 변경 before its
+      // close event, then reports what is on screen after that event.
+      const after = await page.evaluate(async (way) => {
+        const settle = async () => {
+          for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+        };
+        const confirm = document.querySelector<HTMLDialogElement>('dialog#dialog');
+        if (!confirm) throw new Error('no confirmation');
+        if (way === 'escape') {
+          confirm.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+          );
+        } else {
+          confirm.querySelector<HTMLButtonElement>('button[value="cancel"]')?.click();
+        }
+        const closedAtOnce = !confirm.open;
+        const target = [...document.querySelectorAll('tr')].find(
+          (tr) => tr.querySelector('.label')?.textContent === '여행',
+        );
+        if (!target) throw new Error('no 여행 row');
+        const box = target.getBoundingClientRect();
+        target.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: box.x + 90,
+            clientY: box.y + 12,
+          }),
+        );
+        await settle();
+        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+          .find((item) => item.textContent === '이름 변경')
+          ?.click();
+        await settle();
+        const opened = document.querySelector('dialog#dialog') !== confirm;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const shown = document.querySelector<HTMLDialogElement>('dialog#dialog');
+        return {
+          closedAtOnce,
+          opened,
+          shown: shown?.open ? shown.querySelector('h2')?.textContent : null,
+          cancels: (window as unknown as { __calls: number }).__calls,
+        };
+      }, how);
+
+      expect(after).toEqual({ closedAtOnce: true, opened: true, shown: '이름 변경', cancels: 1 });
+    });
+  }
+});
