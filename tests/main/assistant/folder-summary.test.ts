@@ -1,4 +1,4 @@
-import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -143,20 +143,107 @@ describe('folderSummary', () => {
     );
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'does not follow symbolic links, which count as files',
-    async () => {
-      const outside = await tempFolder();
-      try {
-        await writeFile(join(outside, 'far.pdf'), 'x');
-        await symlink(outside, join(root, 'link'));
+  describe('links, counted as what they point to like the list, without following them', () => {
+    let outside: string;
 
-        expect(sentence(await folderSummary(root))).toMatch(/^여러 형식의 파일이 있어요\. /);
-      } finally {
-        await removeFolder(outside);
+    beforeEach(async () => {
+      outside = await tempFolder();
+    });
+
+    afterEach(async () => {
+      await removeFolder(outside);
+    });
+
+    /**
+     * Makes a link, or returns false on Windows without the right to make
+     * symbolic links. A junction needs no extra rights on Windows; other
+     * systems ignore the type and make a symbolic link.
+     */
+    async function link(target: string, path: string, type?: 'junction'): Promise<boolean> {
+      try {
+        await symlink(target, path, type);
+        return true;
+      } catch (error) {
+        if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+          return false;
+        }
+        throw error;
       }
-    },
-  );
+    }
+
+    it('counts a link to a folder as one folder with nothing below it', async () => {
+      await writeFile(join(outside, 'far.pdf'), 'x');
+      await mkdir(join(root, '가'));
+      await mkdir(join(root, '나'));
+      await link(outside, join(root, '나', '안쪽 링크'), 'junction');
+      await link(outside, join(root, '바깥 링크'), 'junction');
+
+      // On Windows this checks that Node reports a junction as a symbolic link.
+      const entries = await readdir(root, { withFileTypes: true });
+      expect(entries.find((entry) => entry.name === '바깥 링크')?.isSymbolicLink()).toBe(true);
+
+      // 나 has one item, the link. 가 and 바깥 링크 have none. far.pdf is not seen.
+      expect(sentence(await folderSummary(root))).toBe(
+        '나 · 가 · 바깥 링크 폴더가 있어요. 안에 파일은 없어요.',
+      );
+    });
+
+    it("counts a link to a file by the link name's kind and the target's time", async (context) => {
+      const target = join(outside, 'far.md');
+      await writeFile(target, 'x');
+      await utimes(target, day(3, 4), day(3, 4));
+      if (!(await link(target, join(root, '링크.pdf')))) {
+        context.skip();
+        return;
+      }
+
+      expect(sentence(await folderSummary(root))).toBe(
+        'PDF 파일이 있어요. 가장 최근에 바뀐 파일: 링크.pdf (2026년 3월 4일)',
+      );
+    });
+
+    it("counts a broken link as a file with the link's own time", async (context) => {
+      const broken = join(root, '끊긴 링크');
+      if (!(await link(join(root, '없는 곳'), broken, 'junction'))) {
+        context.skip();
+        return;
+      }
+      const own = new Date((await lstat(broken)).mtimeMs);
+      const label = `${String(own.getFullYear())}년 ${String(own.getMonth() + 1)}월 ${String(own.getDate())}일`;
+
+      expect(sentence(await folderSummary(root))).toBe(
+        `여러 형식의 파일이 있어요. 가장 최근에 바뀐 파일: 끊긴 링크 (${label})`,
+      );
+    });
+  });
+
+  describe('of files changed at the same time, names', () => {
+    const same = day(12, 15);
+
+    it('the one nearest the opened folder', async () => {
+      await file('가/a.md', same);
+      await file('하.md', same);
+
+      expect(sentence(await folderSummary(root))).toMatch(/가장 최근에 바뀐 파일: 하\.md /);
+    });
+
+    it('at the same depth, the one first in name order with numbers by value', async () => {
+      await file('b.md', same);
+      await file('a10.md', same);
+      await file('a9.md', same);
+
+      expect(sentence(await folderSummary(root))).toMatch(/가장 최근에 바뀐 파일: a9\.md /);
+    });
+
+    it('at the same depth in different folders, by the path from the opened folder', async () => {
+      // Byte order would put 폴더10 first.
+      await file('폴더10/a.md', same);
+      await file('폴더9/z.md', same);
+      await file('폴더9/깊은/0.md', same);
+
+      expect(sentence(await folderSummary(root))).toMatch(/가장 최근에 바뀐 파일: z\.md /);
+    });
+  });
 
   it('skips a subfolder it cannot read and goes on', async () => {
     await file('닫힘/secret.pdf', day(12, 1));

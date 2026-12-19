@@ -58,8 +58,12 @@ export interface FolderScan {
   kindCounts: number[];
   /** Whether any file was seen, including files of no listed kind. */
   hasFiles: boolean;
-  /** The file with the latest modification time. */
-  latest: { name: string; modifiedMs: number } | undefined;
+  /**
+   * The file with the latest modification time. Of files with the same time,
+   * the one nearest the opened folder, then the one whose relative path comes
+   * first in name order (MVP spec "AIF-26 구현에서 정한 세부" 4).
+   */
+  latest: LatestFile | undefined;
   /** Whether the scan stopped at the item limit. */
   truncated: boolean;
 }
@@ -68,6 +72,25 @@ export interface FolderScanOptions {
   signal?: AbortSignal;
   maxEntries?: number;
   readSystemHidden?: SystemHiddenReader;
+}
+
+/** A file seen by the scan, for choosing the most recently changed one. */
+export interface LatestFile {
+  name: string;
+  modifiedMs: number;
+  /** The path from the opened folder, with `/` between names on every OS. */
+  relativePath: string;
+  /** 1 for an item right below the opened folder. */
+  depth: number;
+}
+
+/** Whether `candidate` should be named instead of `current` as the most recently changed file. */
+function isLater(candidate: LatestFile, current: LatestFile | undefined): boolean {
+  if (current === undefined) return true;
+  if (candidate.modifiedMs !== current.modifiedMs) return candidate.modifiedMs > current.modifiedMs;
+  if (candidate.depth !== current.depth) return candidate.depth < current.depth;
+  // Not the `readdir` order, which differs between macOS and Windows.
+  return compareNames(candidate.relativePath, current.relativePath) < 0;
 }
 
 class ScanCancelled extends Error {}
@@ -79,6 +102,10 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 /** A folder waiting to be read, with the index of the opened folder's child it is under. */
 interface Pending {
   path: string;
+  /** The path from the opened folder, with `/` between names. Empty for the opened folder. */
+  relativePath: string;
+  /** 0 for the opened folder. */
+  depth: number;
   /** Undefined for the opened folder itself. */
   top: number | undefined;
 }
@@ -106,11 +133,20 @@ async function readBatch(
   );
 }
 
+/** The path of `name` in `folder` from the opened folder, with `/` between names. */
+function relativeTo(folder: Pending, name: string): string {
+  return folder.relativePath === '' ? name : `${folder.relativePath}/${name}`;
+}
+
 /**
  * Looks at the items below `root`, nearest depth first, up to `maxEntries`
  * items. Hidden items are left out by the list's rule (`hidden.ts`). Symbolic
- * links and Windows junctions are not followed: they count as files, with the
- * link's own modification time. A subfolder that cannot be read is skipped.
+ * links and Windows junctions are not followed, but count as what they point
+ * to, the way the list shows them (`entryAt` in `list-folder.ts`): a link to
+ * a folder is one folder with nothing seen below it, a link to a file is a
+ * file of the link name's kind with the target's modification time, and a
+ * broken link is a file with the link's own time. A subfolder that cannot be
+ * read is skipped.
  *
  * `root` must be a readable folder: the caller checks it first.
  */
@@ -132,16 +168,29 @@ async function scanFolder(
 
   /** Records the items of one folder. Returns the folders to read next. */
   const visit = async (folder: Pending, entries: readonly Dirent[]): Promise<Pending[]> => {
-    const next: Pending[] = [];
-    const files: string[] = [];
+    const taken: Dirent[] = [];
     for (const entry of entries) {
       if (seen >= maxEntries) {
         scan.truncated = true;
         break;
       }
       seen += 1;
-      // `Dirent.isDirectory()` is false for a symbolic link, so links are never followed.
-      const isFolder = entry.isDirectory();
+      taken.push(entry);
+    }
+    // `Dirent.isDirectory()` is false for a link, so a link is never read below.
+    // Its target decides whether it counts as a folder or a file, as in the list.
+    const targets = await Promise.all(
+      taken.map((entry) =>
+        entry.isSymbolicLink()
+          ? stat(join(folder.path, entry.name)).catch(() => undefined)
+          : Promise.resolve(undefined),
+      ),
+    );
+    const next: Pending[] = [];
+    const files: { name: string; targetMs: number | undefined }[] = [];
+    for (const [index, entry] of taken.entries()) {
+      const target = targets[index];
+      const isFolder = entry.isDirectory() || target?.isDirectory() === true;
       let top = folder.top;
       if (top === undefined) {
         if (isFolder) top = scan.subfolders.push({ name: entry.name, itemCount: 0 }) - 1;
@@ -150,37 +199,50 @@ async function scanFolder(
         if (subfolder) subfolder.itemCount += 1;
       }
       if (isFolder) {
-        next.push({ path: join(folder.path, entry.name), top });
+        if (entry.isDirectory()) {
+          next.push({
+            path: join(folder.path, entry.name),
+            relativePath: relativeTo(folder, entry.name),
+            depth: folder.depth + 1,
+            top,
+          });
+        }
         continue;
       }
       scan.hasFiles = true;
-      files.push(entry.name);
+      files.push({ name: entry.name, targetMs: target?.mtimeMs });
       const kind = fileKindOf(entry.name);
       if (kind !== undefined) scan.kindCounts[kind] = (scan.kindCounts[kind] ?? 0) + 1;
     }
+    // A file or a broken link: its own time. A link to a file: the target's time, read above.
     const times = await Promise.all(
-      files.map((name) =>
-        lstat(join(folder.path, name)).then(
-          (info) => info.mtimeMs,
-          () => undefined,
-        ),
+      files.map(({ name, targetMs }) =>
+        targetMs !== undefined
+          ? Promise.resolve(targetMs)
+          : lstat(join(folder.path, name)).then(
+              (info) => info.mtimeMs,
+              () => undefined,
+            ),
       ),
     );
-    times.forEach((modifiedMs, index) => {
-      const name = files[index];
-      if (modifiedMs === undefined || name === undefined) return;
-      // The first file seen wins a tie, so the nearest file is named.
-      if (scan.latest === undefined || modifiedMs > scan.latest.modifiedMs) {
-        scan.latest = { name, modifiedMs };
-      }
-    });
+    for (const [index, modifiedMs] of times.entries()) {
+      const name = files[index]?.name;
+      if (modifiedMs === undefined || name === undefined) continue;
+      const candidate: LatestFile = {
+        name,
+        modifiedMs,
+        relativePath: relativeTo(folder, name),
+        depth: folder.depth + 1,
+      };
+      if (isLater(candidate, scan.latest)) scan.latest = candidate;
+    }
     return next;
   };
 
   /** Whether the limit was reached. A function, because `visit` changes `scan` between checks. */
   const full = () => scan.truncated;
 
-  let queue = await visit({ path: root, top: undefined }, rootEntries);
+  let queue = await visit({ path: root, relativePath: '', depth: 0, top: undefined }, rootEntries);
   while (queue.length > 0 && !full()) {
     const following: Pending[] = [];
     for (let start = 0; start < queue.length && !full(); start += FOLDERS_PER_BATCH) {
