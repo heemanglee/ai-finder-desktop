@@ -39,11 +39,20 @@ test('the open folder updates by itself when files change outside the app', asyn
     rmSync(join(home, '바뀐 이름.txt'));
     await expect(row('바뀐 이름.txt')).toHaveCount(0, { timeout: 1000 });
 
-    // A hidden file never shows, and the folder itself going away does not stop the app.
+    // A hidden file never shows.
     writeFileSync(join(home, '.DS_Store'), 'x');
-    rmSync(home, { recursive: true });
     await window.waitForTimeout(1500);
     await expect(row('처음.txt')).toBeVisible();
+    await expect(row('.DS_Store')).toHaveCount(0);
+
+    // The folder itself going away clears the old list and says why, still on that folder
+    // (MVP spec "열린 폴더를 읽지 못할 때", AIF-61).
+    rmSync(home, { recursive: true });
+    await expect(window.locator('#empty')).toHaveText(
+      '폴더를 찾을 수 없어요. 옮겨졌거나 삭제됐을 수 있어요.',
+    );
+    await expect(row('처음.txt')).toHaveCount(0);
+    await expect(window.locator('#summary')).toHaveCount(0);
     await expect(window.locator('#title')).toHaveText('home');
   } finally {
     await app.close();

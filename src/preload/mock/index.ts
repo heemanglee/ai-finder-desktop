@@ -29,6 +29,17 @@ export interface MockApiOptions {
    * before it with `cancelled`, as main does. Defaults to 0: no timer.
    */
   summaryDelayMs?: number;
+  /**
+   * Names of items that the OS blocks, with everything below them (query
+   * `denied=<이름>`): the calls that read them fail with `access-denied`.
+   */
+  denied?: string[];
+  /**
+   * Names of items that cannot be read now, with everything below them, as on
+   * a disconnected drive (query `unavailable=<이름>`): the calls that read them
+   * fail with `temporarily-unavailable`.
+   */
+  unavailable?: string[];
 }
 
 /**
@@ -75,6 +86,23 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
 
   // Every call resolves without a timer, as an IPC reply would, so a paused clock does not hold it.
   const resolve = <T>(result: Result<T>) => Promise.resolve(result);
+  /**
+   * Runs a call that reads the item at `path`, unless the item or a folder above
+   * it is named in `denied` or `unavailable` (preload API "mock preload와 시나리오
+   * 쿼리"). The name nearest the top decides, as in the prototype's `accessProblem`.
+   */
+  const denied = new Set(options.denied);
+  const unavailable = new Set(options.unavailable);
+  const reading = <T>(path: string, read: () => Result<T>): Result<T> => {
+    const node = tree.find(path);
+    for (const item of node ? tree.ancestors(node.id) : []) {
+      if (denied.has(item.name)) return fail('access-denied', `${path} is blocked.`, path);
+      if (unavailable.has(item.name)) {
+        return fail('temporarily-unavailable', `${path} cannot be read now.`, path);
+      }
+    }
+    return read();
+  };
   const summaries = createSummaryReplies(options.summaryDelayMs ?? 0);
 
   return {
@@ -90,13 +118,13 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
           ),
         ),
       startFolder: () => resolve(ok(startFolderOf(sample))),
-      listFolder: (path) => resolve(files.listFolder(path)),
+      listFolder: (path) => resolve(reading(path, () => files.listFolder(path))),
       // Nothing changes the sample folders from outside the app, so no change event ever comes.
       watchFolder: () => resolve(ok(null)),
       onFolderChanged: () => () => undefined,
-      readText: (path) => resolve(files.readText(path)),
+      readText: (path) => resolve(reading(path, () => files.readText(path))),
       writeText: (file) => resolve(files.writeText(file)),
-      preview: (path) => resolve(files.preview(path)),
+      preview: (path) => resolve(reading(path, () => files.preview(path))),
       copy: (request) => resolve(files.copy(request)),
       move: (request) => resolve(files.move(request)),
       rename: (path, newName) => resolve(files.rename(path, newName)),
@@ -106,7 +134,10 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
     },
     searchScope: {
       // Like main, `include` and `refresh` need the embedding model before they make a job.
-      include: (path) => resolve(models.embeddingReady() ? scope.include(path) : modelMissing()),
+      include: (path) =>
+        resolve(
+          models.embeddingReady() ? reading(path, () => scope.include(path)) : modelMissing(),
+        ),
       exclude: (path) => resolve(scope.exclude(path)),
       refresh: () => resolve(models.embeddingReady() ? scope.refresh() : modelMissing()),
       cancelJob: (jobId) => resolve(scope.cancelJob(jobId)),
@@ -123,7 +154,9 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
         resolve(folderAt(folderPath, (folder) => assistant.suggestedQuestions(folder))),
       folderSummary: (folderPath) =>
         summaries.answer(
-          folderAt(folderPath, (folder): string | null => assistant.folderSummary(folder)),
+          reading(folderPath, () =>
+            folderAt(folderPath, (folder): string | null => assistant.folderSummary(folder)),
+          ),
         ),
       conversations: () => resolve(ok(assistant.conversations())),
       conversation: (id) => resolve(assistant.conversation(id)),

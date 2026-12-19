@@ -105,13 +105,14 @@ describe('watching the open folder', () => {
     expect(state().selectedPaths).toEqual([]);
   });
 
-  it('turns a watched folder that is gone into not-found, and keeps what was shown', async () => {
+  it('turns a watched folder that is gone into not-found, still on that folder without its items', async () => {
     await mock.api.files.trash([PROJECT]);
 
     await state().folderChanged(PROJECT);
 
     expect(state().error).toMatchObject({ code: 'not-found' });
     expect(state().view?.folder.path).toBe(PROJECT);
+    expect(state().view?.entries).toEqual([]);
   });
 });
 

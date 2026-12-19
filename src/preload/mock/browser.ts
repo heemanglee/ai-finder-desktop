@@ -7,5 +7,7 @@ import { createMockApi } from './index';
 const scenario = new URLSearchParams(window.location.search);
 const api = createMockApi({
   summaryDelayMs: scenario.get('summary') === 'slow' ? 3000 : 0,
+  denied: scenario.getAll('denied'),
+  unavailable: scenario.getAll('unavailable'),
 });
 Object.defineProperty(window, 'aiFinder', { value: api, enumerable: true });
