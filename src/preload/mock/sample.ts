@@ -31,6 +31,22 @@ function specBody(): string {
   ].join('\n\n');
 }
 
+/**
+ * Small PNG thumbnails for the image and the PDF in 여행, which no reference image
+ * previews, so quick look and the gallery can show a picture (AIF-23). A function
+ * for the same reason as `specBody`.
+ */
+function sampleThumbnails(): { photo: string; receipt: string } {
+  return {
+    // A 64 × 48 seaside peak: sky, a green hill, and the sea.
+    photo:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAABF0lEQVR42u3PS0pDURCE4VqRK3DscrIcEREREZEgIiIiIlFjiFFjiIoPfOBjBbUEBz25qDG55/SJFDR84+6/MN+iNCwcURoWTygNS21Kw/IppWGlQ2lY7VIa1s4oDes9SsPGOaWheUlp2OxTGrauKA3bA0rDzpDSsHtNadi74RTMNWarHC9j/5alfas3XsdxcMeifq03LvdxeM9y/qg3+S/QemAhY+tN5hccP7KECetNziO0n+iuVr1J/oXOM30l1Ju0d+i+0FFyvUn4iN4rvWTWm7pPcfFGFy71ptZf9N+ZyTG9asLvGHwwWaH0qrENGH6yril0/zQqBv9S4ygGxIAYEANiQAzQHjDTaEqLATEgBsSAGJDlC9/ckVGPrwdgAAAAAElFTkSuQmCC',
+    // A 36 × 48 receipt page: a blue header band and gray lines.
+    receipt:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAwCAIAAAD2JU9CAAAAXUlEQVR42mO4Q0fAMACW/acxGGmW2eSdoCIatWzYWTaaz0Ytw2vZNNIBXS0jxh2jCWRwJRDy44yuqXE0gYyIBDJagoxWMaMJZLQEGa1iRhPIaBUzmkDIzdTDcFQOAMDReGOYWl2TAAAAAElFTkSuQmCC',
+  };
+}
+
 export interface Sample {
   tree: MockTree;
   /** Sidebar places by node id, so a renamed folder keeps its place. */
@@ -100,7 +116,7 @@ export function createSample(): Sample {
     '제주 애월 바다숙소 예약 확인서. 체크인은 오후 3시, 체크아웃은 오전 11시입니다. 도착 30분 전에 프런트로 연락해 주세요.',
   );
   // A scanned PDF: there is no text to extract.
-  file(travel, '항공권 영수증.pdf', 312, '2026-11-28');
+  file(travel, '항공권 영수증.pdf', 312, '2026-11-28').thumbnail = sampleThumbnails().receipt;
   file(
     travel,
     '여행 준비물.txt',
@@ -110,7 +126,7 @@ export function createSample(): Sample {
   );
   file(travel, '숙소 주변 맛집.md', 1, '2026-11-28', '애월 해안도로 근처 고기국수 집과 카페 목록.');
   const photos = folder(travel, '사진', '2026-11-28');
-  file(photos, '성산일출봉.png', 2048, '2026-11-28');
+  file(photos, '성산일출봉.png', 2048, '2026-11-28').thumbnail = sampleThumbnails().photo;
   // For the large folder confirmation: 2,399 documents only counted, plus 보관함 안내.md, make 2,400.
   const archive = tree.addFolder(home, '자료 보관함', day('2026-11-20'));
   archive.bulk = 2399;

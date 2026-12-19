@@ -6,7 +6,7 @@ import type { SelectMode } from './store/view-store';
 // uses ⌘. Windows uses Ctrl in its place and also takes the Explorer Alt+arrow
 // keys. Screens show the ⌘ or Ctrl form only, never the Alt form.
 
-/** What a browsing shortcut does. The editor save key (AIF-23) is added here. */
+/** What a browsing shortcut does. The editor's save key is `isSaveKey`. */
 export type ShortcutAction = 'back' | 'forward' | 'up' | { view: ViewMode };
 
 /** ⌘1~⌘4 (Ctrl+1~Ctrl+4) in toolbar order. */
@@ -17,7 +17,8 @@ const VIEW_KEYS: Partial<Record<string, ViewMode>> = {
   4: 'gallery',
 };
 
-type KeyInput = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
+type KeyInput = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'> &
+  Partial<Pick<KeyboardEvent, 'code'>>;
 
 /** ⌘ on macOS, Ctrl on Windows, with no other modifier. */
 function commandOnly(input: KeyInput, platform: AppPlatform): boolean {
@@ -72,4 +73,12 @@ export function shortcutAction(input: KeyInput, platform: AppPlatform): Shortcut
     if (input.key === 'ArrowUp') return 'up';
   }
   return null;
+}
+
+/**
+ * The editor's save key: ⌘S on macOS, Ctrl+S on Windows. The key's position
+ * (`code`) also counts, so it works while a Korean input source turns `s` into `ㄴ`.
+ */
+export function isSaveKey(input: KeyInput, platform: AppPlatform): boolean {
+  return commandOnly(input, platform) && (input.key.toLowerCase() === 's' || input.code === 'KeyS');
 }

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { AiFinderApi } from '../../shared/api';
-import type { FileEntry } from '../../shared/files';
+import type { FileEntry, FilePreview } from '../../shared/files';
 import type { ItemSearchState } from '../../shared/search-scope';
 import { aiFinder } from '../api';
 import { DEFAULT_SORT, isEditable, type SortKey, type SortOrder } from '../format';
@@ -21,12 +21,6 @@ export interface SubfolderListing {
  */
 export type SelectMode = 'only' | 'toggle' | 'range';
 
-/**
- * Preview text is read only up to this size. The column view and the gallery
- * show the start of a text file, and a large file would block the preview.
- */
-const PREVIEW_MAX_BYTES = 256 * 1024;
-
 interface ViewState {
   /** The list view's sort order. It stays when another folder opens, as in the prototype. */
   sort: SortOrder;
@@ -40,8 +34,13 @@ interface ViewState {
   expanded: Record<string, SubfolderListing>;
   /** The folders above the open one in the column view, by path. */
   columns: Record<string, SubfolderListing>;
-  /** The text the column view and the gallery show for the previewed file. */
-  preview: { path: string; text: string } | null;
+  /**
+   * What the column view and the gallery show of the previewed file: the start
+   * of a text file or a thumbnail (`files.preview`). Null while it loads, and
+   * when there is nothing to show or the call failed, which shows only the
+   * file's details (MVP spec "미리보기 데이터").
+   */
+  preview: { path: string; body: Exclude<FilePreview, { kind: 'none' }> } | null;
   /** Sorts by a column. The sorted column again reverses the direction. */
   sortBy: (key: SortKey) => void;
   /** Changes the selection. `order` is the items as shown, which a range needs. */
@@ -59,7 +58,7 @@ interface ViewState {
   setExpanded: (folder: Pick<FileEntry, 'path'>, open: boolean) => Promise<void>;
   /** Reads the folders above the open one for the column view. */
   loadColumns: (paths: string[]) => Promise<void>;
-  /** Reads the start of a text file for the preview, or clears it. */
+  /** Reads the preview of a file, or clears it. Folders have none. */
   loadPreview: (entry: FileEntry | null) => Promise<void>;
   /**
    * Double-click or Enter: a folder opens in the browser. A text file asks for
@@ -94,6 +93,23 @@ export function stageEntry<T extends { path: string }>(
     if (entry) return entry;
   }
   return items[0] ?? null;
+}
+
+/**
+ * The listed item at `path`: in the open folder, a folder expanded in the list,
+ * or a column above the open one. Null when no view shows it.
+ */
+export function findEntry(path: string): FileEntry | null {
+  const listings = [
+    useBrowserStore.getState().view?.entries ?? [],
+    ...Object.values(useViewStore.getState().expanded).map((listing) => listing.entries),
+    ...Object.values(useViewStore.getState().columns).map((listing) => listing.entries),
+  ];
+  for (const entries of listings) {
+    const entry = entries.find((item) => item.path === path);
+    if (entry) return entry;
+  }
+  return null;
 }
 
 /** Lists a folder with the marks next to its items. The marks are left out if main cannot answer them. */
@@ -196,30 +212,28 @@ export const useViewStore = create<ViewState>()((set, get) => ({
   },
   loadPreview: async (entry) => {
     const request = ++latestPreview;
-    const readable =
-      entry !== null &&
-      entry.kind === 'file' &&
-      isEditable(entry.name) &&
-      entry.size <= PREVIEW_MAX_BYTES;
-    if (!readable) {
+    if (entry === null || entry.kind !== 'file') {
       set({ preview: null });
       return;
     }
     if (get().preview?.path !== entry.path) set({ preview: null });
     const result = await aiFinder()
-      .files.readText(entry.path)
+      .files.preview(entry.path)
       .catch(() => null);
     if (request !== latestPreview) return;
-    set({ preview: result?.ok ? { path: entry.path, text: result.value.text } : null });
+    const body = result?.ok ? result.value : null;
+    set({ preview: body && body.kind !== 'none' ? { path: entry.path, body } : null });
   },
   open: (entry) => {
     if (entry.kind === 'folder') {
       void useBrowserStore.getState().openFolder(entry.path);
       return;
     }
-    useUiStore
-      .getState()
-      .openDocument({ path: entry.path, mode: isEditable(entry.name) ? 'editor' : 'quicklook' });
+    useUiStore.getState().openDocument({
+      path: entry.path,
+      mode: isEditable(entry.name) ? 'editor' : 'quicklook',
+      entry,
+    });
   },
 }));
 
