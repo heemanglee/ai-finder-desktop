@@ -2,6 +2,13 @@ import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
 import { ConversationStore } from './conversation-store';
 import type { IncludedItem } from '../../shared/search-scope';
+import {
+  MAX_SUGGESTED_QUESTIONS,
+  compareSuggested,
+  contentQuestion,
+  findsByName,
+} from '../../shared/suggested-questions';
+import type { FolderQuestion } from './protocol';
 import { unpackedPath } from './unpacked-path';
 
 /**
@@ -140,6 +147,7 @@ export class IndexStore {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('foreign_keys = ON');
     this.createSchema();
+    this.buildFolderQuestionsOnce();
     this.conversations = new ConversationStore(this.db);
   }
 
@@ -237,7 +245,120 @@ export class IndexStore {
         path TEXT PRIMARY KEY,
         kind TEXT NOT NULL CHECK (kind IN ('include', 'exclude'))
       );
+
+      -- Document content questions of each folder that has published files at
+      -- or below it, made from the live files and changed in the same
+      -- transaction as them (MVP spec "추천 질문 규칙", AIF-44). A folder with
+      -- no question has no row. index_version is the version the row was
+      -- made for.
+      CREATE TABLE IF NOT EXISTS folder_questions (
+        folder TEXT NOT NULL,
+        rank INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        question TEXT NOT NULL,
+        index_version INTEGER NOT NULL,
+        PRIMARY KEY (folder, rank)
+      );
     `);
+  }
+
+  /**
+   * Makes the questions of every folder once, for an index published before
+   * the questions were stored. Later changes update only the folders they touch.
+   */
+  private buildFolderQuestionsOnce(): void {
+    this.db.transaction(() => {
+      const built = this.db
+        .prepare(`SELECT 1 FROM meta WHERE key = 'folder_questions_built'`)
+        .get();
+      if (built) return;
+      this.updateFolderQuestions(null);
+      this.db.prepare(`INSERT INTO meta VALUES ('folder_questions_built', 1)`).run();
+    })();
+  }
+
+  /**
+   * The document content questions of a folder in the published index, at
+   * most three: its documents and those of its subfolders, the latest
+   * modification time first and then by path, each name a question finds
+   * (MVP spec "추천 질문 규칙"). Empty when it has none.
+   */
+  folderQuestions(folder: string): FolderQuestion[] {
+    return this.db
+      .prepare('SELECT path, question FROM folder_questions WHERE folder = ? ORDER BY rank')
+      .all(this.trimSeparator(folder)) as FolderQuestion[];
+  }
+
+  /**
+   * Makes the questions again for the folders that hold `changedPaths` and
+   * every folder above them, or for every folder when it is null. Called in
+   * the transaction that changed the live files, so the questions change with
+   * them: a cancelled job, which changes no live file, leaves them as they were.
+   */
+  private updateFolderQuestions(changedPaths: readonly string[] | null): void {
+    let folders: Set<string> | undefined;
+    if (changedPaths === null) {
+      this.db.prepare('DELETE FROM folder_questions').run();
+    } else {
+      folders = new Set(changedPaths.flatMap((path) => this.foldersAbove(path)));
+      if (folders.size === 0) return;
+      const remove = this.db.prepare('DELETE FROM folder_questions WHERE folder = ?');
+      for (const folder of folders) remove.run(folder);
+    }
+
+    const files = (
+      this.db.prepare('SELECT path, modified_ms AS modifiedMs FROM files').all() as {
+        path: string;
+        modifiedMs: number;
+      }[]
+    ).sort(compareSuggested);
+    const lists = new Map<string, FolderQuestion[]>();
+    let full = 0;
+    for (const file of files) {
+      const name = file.path.slice(file.path.lastIndexOf(this.separator) + 1);
+      const question = contentQuestion(name);
+      if (!findsByName(question, name)) continue;
+      for (const folder of this.foldersAbove(file.path)) {
+        if (folders !== undefined && !folders.has(folder)) continue;
+        let list = lists.get(folder);
+        if (!list) {
+          list = [];
+          lists.set(folder, list);
+        }
+        // Two files with the same name in different subfolders make the same question.
+        if (list.length >= MAX_SUGGESTED_QUESTIONS || list.some((q) => q.question === question))
+          continue;
+        list.push({ path: file.path, question });
+        if (list.length === MAX_SUGGESTED_QUESTIONS) full += 1;
+      }
+      // Files come latest first, so a folder that has three questions keeps them.
+      if (folders !== undefined && full === folders.size) break;
+    }
+
+    const version = this.indexVersion();
+    const insert = this.db.prepare('INSERT INTO folder_questions VALUES (?, ?, ?, ?, ?)');
+    for (const [folder, list] of lists)
+      list.forEach((item, rank) => {
+        insert.run(folder, rank, item.path, item.question, version);
+      });
+  }
+
+  /**
+   * The folders that hold `path`, nearest first, up to the drive root:
+   * `/a/b/c.md` gives `/a/b`, `/a`, `/`, and `D:\a\c.md` gives `D:\a`, `D:\`.
+   */
+  private foldersAbove(path: string): string[] {
+    const folders: string[] = [];
+    let current = this.trimSeparator(path);
+    for (;;) {
+      const cut = current.lastIndexOf(this.separator);
+      if (cut < 0) break;
+      const parent = this.trimSeparator(current.slice(0, cut + 1));
+      if (parent === current) break;
+      folders.push(parent);
+      current = parent;
+    }
+    return folders;
   }
 
   indexVersion(): number {
@@ -393,6 +514,7 @@ export class IndexStore {
         modified_ms: number | null;
         reason: string | null;
       }[];
+      const changedPaths = this.stagedPaths(jobId, changes);
       // Removals first, so a moved or new file can take a removed file's path.
       for (const change of changes)
         if (change.kind === 'remove') {
@@ -470,8 +592,39 @@ export class IndexStore {
 
       this.discardRows(jobId);
       this.db.prepare(`UPDATE meta SET value = value + 1 WHERE key = 'index_version'`).run();
+      this.updateFolderQuestions(changedPaths);
       return this.indexVersion();
     })();
+  }
+
+  /**
+   * The live paths a job's staged rows change, before and after: a removed
+   * file's path, a moved file's old and new paths, and a processed document's
+   * path with the path its file had before.
+   */
+  private stagedPaths(
+    jobId: string,
+    changes: readonly { file_key: string; kind: string; new_path: string | null }[],
+  ): string[] {
+    const livePath = this.db.prepare('SELECT path FROM files WHERE file_key = ?');
+    const paths: string[] = [];
+    const addLive = (fileKey: string) => {
+      const row = livePath.get(fileKey) as { path: string } | undefined;
+      if (row) paths.push(row.path);
+    };
+    for (const change of changes) {
+      if (change.kind === 'skip') continue;
+      addLive(change.file_key);
+      if (change.kind === 'move' && change.new_path !== null) paths.push(change.new_path);
+    }
+    const docs = this.db
+      .prepare('SELECT file_key AS fileKey, path FROM staged_documents WHERE job_id = ?')
+      .all(jobId) as { fileKey: string; path: string }[];
+    for (const doc of docs) {
+      addLive(doc.fileKey);
+      paths.push(doc.path);
+    }
+    return paths;
   }
 
   /**
@@ -981,6 +1134,9 @@ export class IndexStore {
   private deleteOutOfScope(target: string): number {
     const files = this.filesUnder(target).filter((file) => !this.inScope(file.path));
     for (const file of files) this.deleteFile(file.file_key);
+    // Taking files out of the search scope deletes them from the live index at
+    // once, without a new version, so their questions go with them.
+    this.updateFolderQuestions(files.map((file) => file.path));
     for (const record of this.skipRecordsUnder(target))
       if (!this.inScope(record.path))
         this.db.prepare('DELETE FROM skipped_files WHERE file_key = ?').run(record.fileKey);
