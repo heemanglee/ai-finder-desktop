@@ -103,6 +103,27 @@ afterEach(() => {
 
 const permissionIt = it.skipIf(!canTestPermissions);
 
+/**
+ * Writes `text` to the file once a write made now gets a later modification
+ * time than the file has. NTFS on the Windows CI runner moves file times in
+ * steps of about 0.5 to 2 ms, so two writes close together usually get the
+ * same modification and change times: 259 to 281 of 300 rewrites did (AIF-60).
+ * An edit of the same size with the same times cannot be told from the
+ * original, so the "just saved" tests wait for the next step before editing.
+ * The probe file sits outside the items being moved.
+ */
+function editAfterTimeStep(path: string, text: string): void {
+  const before = statSync(path, { bigint: true }).mtimeNs;
+  const probe = tree.path('time-probe');
+  const deadline = Date.now() + 1000;
+  for (let i = 0; ; i++) {
+    writeFileSync(probe, String(i));
+    if (statSync(probe, { bigint: true }).mtimeNs > before) break;
+    if (Date.now() > deadline) throw new Error('File times did not move on within a second.');
+  }
+  writeFileSync(path, text);
+}
+
 /** The text of a file in the original or, when the original is gone, in the copy. */
 function survivingText(original: string, copy: string): string {
   if (existsSync(original)) return readFileSync(original, 'utf8');
@@ -263,7 +284,7 @@ describe('FileOps.move across drives', () => {
     tree.file('a/docs/other.md', 'other');
     const destination = tree.folder('b');
     fsHooks.afterCp = (source) => {
-      if (source === plan) writeFileSync(plan, 'v2');
+      if (source === plan) editAfterTimeStep(plan, 'v2');
     };
 
     const error = errorOf(
@@ -282,7 +303,7 @@ describe('FileOps.move across drives', () => {
     const plan = tree.file('a/plan.md', 'v1');
     const destination = tree.folder('b');
     fsHooks.afterCopyFile = (source) => {
-      if (source === plan) writeFileSync(plan, 'v2');
+      if (source === plan) editAfterTimeStep(plan, 'v2');
     };
 
     const error = errorOf(

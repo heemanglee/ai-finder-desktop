@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { IndexEvent } from '../../../src/shared/search-scope';
+import type { IndexEvent, JobStatus } from '../../../src/shared/search-scope';
 import type { Embedder } from '../../../src/workers/indexing/embedder';
 import { IndexingEngine } from '../../../src/workers/indexing/engine';
 import { nodeFileSystem, type FileSystem } from '../../../src/workers/indexing/file-system';
@@ -28,6 +28,8 @@ class CountingEmbedder implements Embedder {
 }
 
 type Listener = (event: IndexEvent) => void;
+
+const ENDED = new Set<JobStatus>(['done', 'cancelled', 'failed']);
 
 /** A temporary folder, an index store, and an engine wired to record events. */
 export class Harness {
@@ -117,9 +119,20 @@ export class Harness {
       .sort();
   }
 
-  close(): void {
+  /**
+   * Cancels the engine's unfinished jobs and waits until each has ended, then
+   * closes the store and removes the folder. A test that timed out leaves its
+   * job running; closing the store under it made the job fail later with "The
+   * database connection is not open", an unhandled error that showed up next
+   * to the timeout and hid it (AIF-60).
+   */
+  async close(): Promise<void> {
+    const unfinished = this.engine.jobs().filter((job) => !ENDED.has(job.status));
+    for (const job of unfinished) this.engine.cancel(job.id);
+    await Promise.all(unfinished.map((job) => this.settled(job.id)));
     this.store.close();
-    rmSync(this.dir, { recursive: true, force: true });
+    // Windows can hold a file that was just closed for a moment (virus scan), so removal retries.
+    rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 });
   }
 
   private openStore(): IndexStore {
