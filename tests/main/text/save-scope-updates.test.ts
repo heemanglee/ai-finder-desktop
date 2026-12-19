@@ -11,6 +11,9 @@ import type { Result } from '../../../src/shared/result';
 import type { FileChange } from '../../../src/workers/indexing/protocol';
 import { Harness } from '../../workers/indexing/engine-helpers';
 import { value } from '../file-ops/helpers';
+import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
+
+vi.setConfig({ testTimeout: REAL_FILES_TIMEOUT_MS, hookTimeout: REAL_FILES_TIMEOUT_MS });
 
 // AIF-57: an editor save reaches the search scope with the FileIds it
 // replaced, and the index moves the document to the new id.
@@ -40,9 +43,9 @@ beforeEach(() => {
   texts = new TextFiles({ platform: process.platform });
 });
 
-afterEach(() => {
+afterEach(async () => {
   setScopeUpdateHandler(undefined);
-  h.close();
+  await h.close();
 });
 
 async function includeAndWait(path: string) {

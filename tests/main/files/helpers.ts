@@ -2,6 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { chmod, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
+import {
+  readSystemHiddenNames,
+  readSystemHiddenNamesWithDir,
+  type SystemHiddenReader,
+} from '../../../src/main/files/hidden';
 
 /** A new empty temporary folder, with symbolic links in its path resolved. */
 export async function tempFolder(): Promise<string> {
@@ -53,3 +59,15 @@ export async function allowListing(path: string): Promise<void> {
 export function setAttributes(path: string, ...flags: string[]): void {
   execFileSync('attrib', [...flags, path]);
 }
+
+/**
+ * The app's attribute reader with a longer limit than its 2 s on Windows.
+ * Starting `cmd` on the Windows CI runner usually takes 15 to 25 ms but now and
+ * then 1 to 3.4 s (AIF-60), and a read past the limit reports no system items.
+ * Tests of what `dir` reports use this, so a slow start does not look like a
+ * missing attribute. The limit itself has its own test with a 1 ms limit.
+ */
+export const patientHiddenReader: SystemHiddenReader = (folders) =>
+  process.platform === 'win32'
+    ? readSystemHiddenNamesWithDir(folders, REAL_FILES_TIMEOUT_MS)
+    : readSystemHiddenNames(folders);

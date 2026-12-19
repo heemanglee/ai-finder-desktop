@@ -2,12 +2,22 @@ import { existsSync } from 'node:fs';
 import { mkdir, rename, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SystemHiddenReader } from '../../../src/main/files/hidden';
 import { listFolder } from '../../../src/main/files/list-folder';
 import type { FolderListing } from '../../../src/shared/files';
 import type { Result } from '../../../src/shared/result';
-import { allowListing, denyListing, removeFolder, setAttributes, tempFolder } from './helpers';
+import {
+  allowListing,
+  denyListing,
+  patientHiddenReader,
+  removeFolder,
+  setAttributes,
+  tempFolder,
+} from './helpers';
+import { REAL_FILES_TIMEOUT_MS } from '../../real-files-timeout';
+
+vi.setConfig({ testTimeout: REAL_FILES_TIMEOUT_MS, hookTimeout: REAL_FILES_TIMEOUT_MS });
 
 function listed(result: Result<FolderListing>): FolderListing {
   if (!result.ok)
@@ -36,7 +46,7 @@ describe('listFolder', () => {
     const modified = new Date('2026-03-04T05:06:07.000Z');
     await utimes(join(root, 'notes.txt'), modified, modified);
 
-    const listing = listed(await listFolder(root));
+    const listing = listed(await listFolder(root, patientHiddenReader));
 
     expect(listing.folder).toMatchObject({ path: root, kind: 'folder', size: 0, hidden: false });
     const byName = new Map(listing.entries.map((entry) => [entry.name, entry]));
@@ -57,9 +67,9 @@ describe('listFolder', () => {
 
   it('keeps the same id for an item after it is renamed', async () => {
     await writeFile(join(root, 'before.txt'), 'x');
-    const before = listed(await listFolder(root)).entries[0];
+    const before = listed(await listFolder(root, patientHiddenReader)).entries[0];
     await rename(join(root, 'before.txt'), join(root, 'after.txt'));
-    const after = listed(await listFolder(root)).entries[0];
+    const after = listed(await listFolder(root, patientHiddenReader)).entries[0];
 
     expect(after?.name).toBe('after.txt');
     expect(after?.id).toBe(before?.id);
@@ -70,14 +80,14 @@ describe('listFolder', () => {
     await mkdir(join(root, '.git'));
     await writeFile(join(root, 'visible.md'), '');
 
-    expect(names(listed(await listFolder(root)))).toEqual(['visible.md']);
+    expect(names(listed(await listFolder(root, patientHiddenReader)))).toEqual(['visible.md']);
   });
 
   it('lists a hidden folder opened directly and marks the folder hidden', async () => {
     await mkdir(join(root, '.Trash'));
     await writeFile(join(root, '.Trash', 'old.txt'), '');
 
-    const listing = listed(await listFolder(join(root, '.Trash')));
+    const listing = listed(await listFolder(join(root, '.Trash'), patientHiddenReader));
 
     expect(listing.folder).toMatchObject({ name: '.Trash', hidden: true });
     expect(names(listing)).toEqual(['old.txt']);
@@ -87,7 +97,7 @@ describe('listFolder', () => {
     await mkdir(join(root, 'a', 'b'), { recursive: true });
     await writeFile(join(root, 'a', 'b', 'deep.txt'), '');
 
-    const listing = listed(await listFolder(join(root, 'a', 'b')));
+    const listing = listed(await listFolder(join(root, 'a', 'b'), patientHiddenReader));
 
     expect(listing.folder.name).toBe('b');
     expect(names(listing)).toEqual(['deep.txt']);
@@ -99,19 +109,21 @@ describe('listFolder', () => {
     // A junction needs no administrator rights on Windows.
     await symlink(join(root, 'target'), join(root, 'link'), 'junction');
 
-    const listing = listed(await listFolder(root));
+    const listing = listed(await listFolder(root, patientHiddenReader));
     const link = listing.entries.find((entry) => entry.name === 'link');
     const target = listing.entries.find((entry) => entry.name === 'target');
 
     expect(link?.kind).toBe('folder');
     expect(link?.id).not.toBe(target?.id);
-    expect(names(listed(await listFolder(join(root, 'link'))))).toEqual(['inside.txt']);
+    expect(names(listed(await listFolder(join(root, 'link'), patientHiddenReader)))).toEqual([
+      'inside.txt',
+    ]);
   });
 
   it('returns not-found for a folder that is gone', async () => {
     const gone = join(root, 'gone');
 
-    await expect(listFolder(gone)).resolves.toMatchObject({
+    await expect(listFolder(gone, patientHiddenReader)).resolves.toMatchObject({
       ok: false,
       error: { code: 'not-found', path: gone },
     });
@@ -120,11 +132,11 @@ describe('listFolder', () => {
   it('returns invalid-input for a file or a relative path', async () => {
     await writeFile(join(root, 'file.txt'), '');
 
-    await expect(listFolder(join(root, 'file.txt'))).resolves.toMatchObject({
+    await expect(listFolder(join(root, 'file.txt'), patientHiddenReader)).resolves.toMatchObject({
       ok: false,
       error: { code: 'invalid-input' },
     });
-    await expect(listFolder('relative/folder')).resolves.toMatchObject({
+    await expect(listFolder('relative/folder', patientHiddenReader)).resolves.toMatchObject({
       ok: false,
       error: { code: 'invalid-input' },
     });
@@ -139,12 +151,12 @@ describe('listFolder', () => {
       context.skip('This process can still list a denied folder.');
     }
     try {
-      await expect(listFolder(denied)).resolves.toMatchObject({
+      await expect(listFolder(denied, patientHiddenReader)).resolves.toMatchObject({
         ok: false,
         error: { code: 'access-denied', path: denied },
       });
       // The parent still lists, with the denied folder in it.
-      expect(names(listed(await listFolder(root)))).toEqual(['denied']);
+      expect(names(listed(await listFolder(root, patientHiddenReader)))).toEqual(['denied']);
     } finally {
       await allowListing(denied);
     }
@@ -237,7 +249,7 @@ describe.runIf(process.platform === 'win32')('listFolder on Windows', () => {
     setAttributes(join(root, 'hidden-only.txt'), '+h');
     setAttributes(join(root, 'AppData'), '+h');
 
-    const listing = listed(await listFolder(root));
+    const listing = listed(await listFolder(root, patientHiddenReader));
 
     expect(names(listing)).toEqual(['AppData', 'hidden-only.txt', '보통 파일.txt'].sort());
     expect(listing.entries.every((entry) => !entry.hidden)).toBe(true);
@@ -249,7 +261,7 @@ describe.runIf(process.platform === 'win32')('listFolder on Windows', () => {
     await writeFile(join(bin, 'old.txt'), '');
     setAttributes(bin, '+h', '+s');
 
-    const listing = listed(await listFolder(bin));
+    const listing = listed(await listFolder(bin, patientHiddenReader));
 
     expect(listing.folder).toMatchObject({ name: '$Recycle.Bin', hidden: true });
     expect(names(listing)).toEqual(['old.txt']);
@@ -262,7 +274,7 @@ describe.runIf(process.platform === 'win32')('listFolder on Windows', () => {
     await writeFile(join(tricky, '메모.txt'), '');
     setAttributes(join(tricky, 'desktop.ini'), '+h', '+s');
 
-    expect(names(listed(await listFolder(tricky)))).toEqual(['메모.txt']);
+    expect(names(listed(await listFolder(tricky, patientHiddenReader)))).toEqual(['메모.txt']);
   });
 });
 
