@@ -7,6 +7,7 @@ import type {
   ConversationSource,
   ConversationSummary,
   ConversationTurn,
+  ModelStatus,
   Source,
   SourceFileState,
 } from '../../src/shared/assistant';
@@ -162,5 +163,23 @@ describe('preload API contract', () => {
     >();
     expectTypeOf(IPC.files.watchFolder).toEqualTypeOf<'files:watchFolder'>();
     expectTypeOf(IPC.files.folderChanged).toEqualTypeOf<'files:folderChanged'>();
+  });
+
+  it('tells an interrupted download apart and gives every model state its file size (AIF-36)', () => {
+    expectTypeOf<ModelStatus>().toEqualTypeOf<
+      | { state: 'missing'; totalBytes: number }
+      | { state: 'downloading'; receivedBytes: number; totalBytes: number }
+      | { state: 'interrupted'; receivedBytes: number; totalBytes: number }
+      | { state: 'verify-failed'; totalBytes: number }
+      | { state: 'ready'; totalBytes: number }
+    >();
+    expectTypeOf<AiFinderApi['models']['install']>().toEqualTypeOf<() => Promise<Result<null>>>();
+  });
+
+  it('opens the access settings through system.openAccessSettings without input (AIF-36)', () => {
+    expectTypeOf<AiFinderApi['system']['openAccessSettings']>().toEqualTypeOf<
+      () => Promise<Result<null>>
+    >();
+    expectTypeOf(IPC.system.openAccessSettings).toEqualTypeOf<'system:openAccessSettings'>();
   });
 });

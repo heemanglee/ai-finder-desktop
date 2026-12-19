@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import type { AnswerEvent, AskStarted } from '../../shared/assistant';
+import type {
+  AnswerEvent,
+  AskStarted,
+  Conversation,
+  ConversationSummary,
+} from '../../shared/assistant';
 import type { EntryKind, FileEntry } from '../../shared/files';
 import type { ApiErrorCode, Result } from '../../shared/result';
 import { aiFinder } from '../api';
@@ -12,6 +17,7 @@ import {
   sourceErrorMessage,
   type Turn,
 } from '../panel/answer-turn';
+import { conversationFailure, conversationsFailure, type HistoryContent } from '../panel/history';
 import { useBrowserStore } from './browser-store';
 import { focusItem } from '../views/focus-item';
 import { useViewStore } from './view-store';
@@ -42,8 +48,10 @@ interface AssistantState {
   turns: Turn[];
   /** Whether a question is being answered. The send button is off meanwhile. */
   busy: boolean;
-  /** Whether the conversation history replaces the thread. AIF-40 fills the history view. */
+  /** Whether the conversation history replaces the thread. */
   historyOpen: boolean;
+  /** What the history view shows while it is open. */
+  history: HistoryContent;
   /** What a source card says after "열기" or "폴더에서 보기" failed, by `sourceKey`. */
   sourceErrors: Record<string, string>;
   setDraft: (draft: string) => void;
@@ -58,7 +66,12 @@ interface AssistantState {
   receive: (event: AnswerEvent) => void;
   /** Clears the thread for a new conversation. Events of the old one are ignored from now on. */
   newConversation: () => void;
+  /** The history button: opens the history with its list, or closes it. */
   toggleHistory: () => void;
+  /** Reads the list of conversations and shows it. "‹ 대화 목록" calls this too. */
+  showHistory: () => Promise<void>;
+  /** Reads a conversation of the list and shows it. */
+  openConversation: (id: string) => Promise<void>;
   /** "열기" on a source card: opens the file as a double-click in the browser does. */
   openSource: (turnKey: number, path: string) => Promise<void>;
   /** "폴더에서 보기": opens the folder that holds the file and selects it. */
@@ -101,6 +114,21 @@ let latestSuggestions = 0;
  */
 let asksInFlight = 0;
 let waiting: AnswerEvent[] = [];
+/**
+ * Opening, closing, and each choice in the history make the history reads in
+ * flight stale, as the prototype's `historyVersion` does. A late reply, done or
+ * failed, is ignored.
+ */
+let historyVersion = 0;
+
+/** A rejected call has no Result: it is shown as `internal`, the "그 밖" wording. */
+async function read<T>(call: () => Promise<Result<T>>): Promise<Result<T>> {
+  try {
+    return await call();
+  } catch (error) {
+    return { ok: false, error: { code: 'internal', message: String(error) } };
+  }
+}
 
 export const useAssistantStore = create<AssistantState>()((set, get) => {
   const updateTurn = (key: number, change: (turn: Turn) => Turn) => {
@@ -152,6 +180,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     turns: [],
     busy: false,
     historyOpen: false,
+    history: { view: 'list', conversations: null },
     sourceErrors: {},
     setDraft: (draft) => {
       set({ draft });
@@ -255,6 +284,7 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
     },
     newConversation: () => {
       generation += 1;
+      historyVersion += 1;
       waiting = [];
       set({
         draft: '',
@@ -267,7 +297,36 @@ export const useAssistantStore = create<AssistantState>()((set, get) => {
       });
     },
     toggleHistory: () => {
-      set({ historyOpen: !get().historyOpen });
+      if (!get().historyOpen) {
+        void get().showHistory();
+        return;
+      }
+      historyVersion += 1;
+      set({ historyOpen: false });
+    },
+    showHistory: async () => {
+      const version = ++historyVersion;
+      set({ historyOpen: true, history: { view: 'list', conversations: null } });
+      const result = await read<ConversationSummary[]>(() => aiFinder().assistant.conversations());
+      if (version !== historyVersion) return;
+      if (result.ok) {
+        set({ history: { view: 'list', conversations: result.value } });
+        return;
+      }
+      const message = conversationsFailure(result.error.code);
+      if (message !== null) set({ history: { view: 'list-failed', message } });
+    },
+    openConversation: async (id) => {
+      // The list stays until the conversation is read.
+      const version = ++historyVersion;
+      const result = await read<Conversation>(() => aiFinder().assistant.conversation(id));
+      if (version !== historyVersion) return;
+      if (result.ok) {
+        set({ history: { view: 'detail', conversation: result.value } });
+        return;
+      }
+      const message = conversationFailure(result.error.code);
+      if (message !== null) set({ history: { view: 'detail-failed', message } });
     },
     openSource: async (turnKey, path) => {
       const found = await locateFile(path);

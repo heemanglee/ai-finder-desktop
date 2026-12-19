@@ -1,9 +1,6 @@
-import { access } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { AnswerEvent } from '../../shared/assistant';
 import { IPC } from '../../shared/ipc-channels';
 import { ipcInput } from '../../shared/ipc-schemas';
-import { ANSWER_MODEL_FILE, EMBEDDING_MODEL_FILE } from '../../workers/indexing/model-files';
 import type { AssistantService } from './assistant-service';
 
 /** The parts of the window's `webContents` used here. */
@@ -20,24 +17,13 @@ export interface AssistantIpcMainLike {
   ): void;
 }
 
-/** Whether both models are in `<userData>/models`. */
-export async function modelsInstalledIn(userDataDir: string): Promise<boolean> {
-  const files = [EMBEDDING_MODEL_FILE, ANSWER_MODEL_FILE].map((name) =>
-    access(join(userDataDir, 'models', name)),
-  );
-  return Promise.all(files).then(
-    () => true,
-    () => false,
-  );
-}
-
 /**
  * Handles `assistant.ask`, `conversations`, and `conversation`. The request is
  * validated with `ipcInput.ask`, and its answer events go only to the window
  * that asked. A conversation id is validated with `ipcInput.conversationId`.
  *
- * `suggestedQuestions` and `folderSummary` are other tickets' work and are
- * not handled here yet.
+ * `folderSummary` and `suggestedQuestions` need no model and are handled in
+ * `folder-summary-ipc.ts` and `suggested-questions-ipc.ts`.
  */
 export function registerAssistantIpc(
   ipcMain: AssistantIpcMainLike,

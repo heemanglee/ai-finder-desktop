@@ -88,11 +88,19 @@ export interface AiFinderApi {
     openWithDefaultApp(path: string): Promise<Result<null>>;
   };
   searchScope: {
-    /** Adds the item to the search scope and starts a job, or refreshes it if already included. */
+    /**
+     * Adds the item to the search scope and starts a job, or refreshes it if
+     * already included. Fails with `model-not-installed`, before the item is
+     * checked and without making a job, when the embedding model is not ready.
+     */
     include(path: string): Promise<Result<IndexJob>>;
     /** Removes the item from the search scope. Files are not deleted. */
     exclude(path: string): Promise<Result<null>>;
-    /** Rechecks the whole search scope and processes only changed documents. */
+    /**
+     * Rechecks the whole search scope and processes only changed documents.
+     * Fails with `model-not-installed`, without making a job, when the
+     * embedding model is not ready.
+     */
     refresh(): Promise<Result<IndexJob>>;
     /**
      * Cancels the job. Cancelling a job in `awaiting-confirmation` also removes
@@ -127,9 +135,26 @@ export interface AiFinderApi {
     conversation(id: string): Promise<Result<Conversation>>;
   };
   models: {
+    /** Fails only with `internal`. The renderer then shows no install notice. */
     status(): Promise<Result<Record<ModelName, ModelStatus>>>;
-    /** Starts or resumes downloading both models. Progress arrives through `onStatus`. */
+    /**
+     * Starts downloading every model that is not ready: an `interrupted` one
+     * resumes from the bytes it has, `missing` and `verify-failed` ones start
+     * over. It is `ok` when downloading started, was already running, or every
+     * model is ready, and fails with `internal` when it cannot start (such as
+     * when the model folder cannot be made). Errors while downloading are not
+     * failures of this call: the model turns `interrupted`. Progress arrives
+     * through `onStatus`.
+     */
     install(): Promise<Result<null>>;
     onStatus(listener: (status: Record<ModelName, ModelStatus>) => void): Unsubscribe;
+  };
+  system: {
+    /**
+     * Opens the Full Disk Access page of System Settings on macOS. Fails with
+     * `internal` when it cannot be opened, and with `invalid-input` on Windows,
+     * which has no such page. The renderer calls it only on macOS.
+     */
+    openAccessSettings(): Promise<Result<null>>;
   };
 }

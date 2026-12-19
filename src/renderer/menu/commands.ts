@@ -67,6 +67,14 @@ async function showChanges(folders: (string | null)[], select?: string): Promise
   }
 }
 
+/**
+ * Reads again the folder on screen that holds `path`: after the editor saved
+ * the file, or found it gone.
+ */
+export async function showChangesAround(path: string): Promise<void> {
+  await showChanges([parentOf(path)]);
+}
+
 /** Shows a failure notice with 닫기, titled with the menu item's name. */
 function showNotice(title: string, text: string, closed?: () => void): void {
   useMenuStore.getState().showDialog({ kind: 'notice', title, text, closed });
@@ -232,7 +240,7 @@ export async function openItemMenu(entry: FileEntry, x: number, y: number): Prom
         useViewStore.getState().open(entry);
       },
       quickLook: () => {
-        useUiStore.getState().openDocument({ path: entry.path, mode: 'quicklook' });
+        useUiStore.getState().openDocument({ path: entry.path, mode: 'quicklook', entry });
       },
       openWithDefaultApp: () => {
         void openWithDefaultApp(entry);

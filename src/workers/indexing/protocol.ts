@@ -46,7 +46,9 @@ export type WorkerCall =
   | { method: 'saveQuestion'; record: QuestionRecord }
   | { method: 'saveAnswer'; turnId: number; answer: string; sources: Source[] }
   | { method: 'conversations' }
-  | { method: 'conversation'; conversationId: string };
+  | { method: 'conversation'; conversationId: string }
+  /** The document content questions stored for a folder with the published index (AIF-44). */
+  | { method: 'folderQuestions'; folder: string };
 
 /**
  * A question to save as an `incomplete` turn. With `conversationId` it goes
@@ -131,6 +133,13 @@ export interface AnswerPrompt {
   user: string;
 }
 
+/** A document content question stored for a folder (MVP spec "추천 질문 규칙", rank 1). */
+export interface FolderQuestion {
+  /** The published file the question is about. */
+  path: string;
+  question: string;
+}
+
 /** What each call resolves to. */
 export interface WorkerCallResults {
   include: IndexJob;
@@ -151,6 +160,7 @@ export interface WorkerCallResults {
   saveAnswer: null;
   conversations: ConversationSummary[];
   conversation: StoredConversation;
+  folderQuestions: FolderQuestion[];
 }
 
 export type ToWorker =
