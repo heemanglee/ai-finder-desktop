@@ -1,4 +1,6 @@
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IndexingWorker } from '../../src/main/indexing-worker';
 import { requestScopeUpdate } from '../../src/main/scope-updates';
@@ -90,6 +92,7 @@ describe('search scope job calls in main', () => {
         IPC.searchScope.confirmJob,
         IPC.searchScope.jobs,
         IPC.searchScope.includedItems,
+        IPC.searchScope.itemStates,
       ].sort(),
     );
   });
@@ -387,5 +390,115 @@ describe('model check before search scope jobs (AIF-37)', () => {
     await expect(
       Promise.resolve(handlers.get(IPC.searchScope.refresh)?.({})),
     ).resolves.toMatchObject({ ok: false, error: { code: 'internal' } });
+  });
+});
+
+describe('marks next to names in main', () => {
+  let dir: string;
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const folderWithItems = () => {
+    dir = mkdtempSync(join(tmpdir(), 'aif-item-states-'));
+    mkdirSync(join(dir, 'folder'));
+    writeFileSync(join(dir, 'memo.md'), '메모');
+    // A junction needs no administrator rights on Windows.
+    symlinkSync(join(dir, 'folder'), join(dir, 'folder link'), 'junction');
+    symlinkSync(join(dir, 'gone'), join(dir, 'broken link'), 'junction');
+    return dir;
+  };
+
+  it('rejects a list with a relative path or a value that is not a path, without starting the worker', async () => {
+    const root = folderWithItems();
+    const { invoke, processes } = setup();
+    for (const input of [
+      [join(root, 'memo.md'), 'docs/a.md'],
+      [''],
+      [42],
+      join(root, 'memo.md'),
+      undefined,
+    ])
+      await expect(invoke(IPC.searchScope.itemStates, input)).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'invalid-input' },
+      });
+    expect(processes).toHaveLength(0);
+  });
+
+  it('answers an empty list, and items that do not exist, without waking the worker', async () => {
+    const root = folderWithItems();
+    const { invoke, processes } = setup();
+    await expect(invoke(IPC.searchScope.itemStates, [])).resolves.toEqual({ ok: true, value: {} });
+    const missing = [join(root, 'nope.md'), join(root, 'nope', 'deeper')];
+    await expect(invoke(IPC.searchScope.itemStates, missing)).resolves.toEqual({
+      ok: true,
+      value: { [missing[0] ?? '']: null, [missing[1] ?? '']: null },
+    });
+    expect(processes).toHaveLength(0);
+  });
+
+  it("asks the worker with each item's kind as the list shows it, and answers by the paths it was given", async () => {
+    const root = folderWithItems();
+    const { invoke, processes, answer } = setup();
+    const asked = [
+      join(root, 'folder'),
+      join(root, 'memo.md'),
+      join(root, 'folder link'),
+      join(root, 'broken link'),
+      join(root, 'nope.md'),
+      // Not normalized: main checks the item at the resolved path and answers under this key.
+      [join(root, 'folder'), '..', 'memo.md'].join(sep),
+    ];
+    const reply = invoke(IPC.searchScope.itemStates, asked);
+    await vi.waitFor(() => {
+      expect(processes[0]?.sent).toHaveLength(1);
+    });
+    expect(processes[0]?.sent[0]).toEqual({
+      type: 'request',
+      id: 1,
+      method: 'itemStates',
+      items: [
+        { path: join(root, 'folder'), folder: true },
+        { path: join(root, 'memo.md'), folder: false },
+        // A link to a folder is marked as a folder; a broken link as a file.
+        { path: join(root, 'folder link'), folder: true },
+        { path: join(root, 'broken link'), folder: false },
+        { path: join(root, 'memo.md'), folder: false },
+      ],
+    });
+    answer({
+      ok: true,
+      value: {
+        [join(root, 'folder')]: { state: 'indexed' },
+        [join(root, 'memo.md')]: { state: 'failed', reason: 'empty' },
+        [join(root, 'folder link')]: null,
+        [join(root, 'broken link')]: null,
+      },
+    });
+    await expect(reply).resolves.toEqual({
+      ok: true,
+      value: {
+        [asked[0] ?? '']: { state: 'indexed' },
+        [asked[1] ?? '']: { state: 'failed', reason: 'empty' },
+        [asked[2] ?? '']: null,
+        [asked[3] ?? '']: null,
+        [asked[4] ?? '']: null,
+        [asked[5] ?? '']: { state: 'failed', reason: 'empty' },
+      },
+    });
+  });
+
+  it('passes a worker failure through', async () => {
+    const root = folderWithItems();
+    const { invoke, processes, answer } = setup();
+    const reply = invoke(IPC.searchScope.itemStates, [join(root, 'memo.md')]);
+    await vi.waitFor(() => {
+      expect(processes[0]?.sent).toHaveLength(1);
+    });
+    answer({ ok: false, error: { code: 'internal', message: 'The indexing worker stopped.' } });
+    await expect(reply).resolves.toEqual({
+      ok: false,
+      error: { code: 'internal', message: 'The indexing worker stopped.' },
+    });
   });
 });

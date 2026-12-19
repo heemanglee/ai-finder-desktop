@@ -1,6 +1,11 @@
 import type { ConversationSummary, Source } from '../../shared/assistant';
 import type { Result } from '../../shared/result';
-import type { IncludedItem, IndexEvent, IndexJob } from '../../shared/search-scope';
+import type {
+  IncludedItem,
+  IndexEvent,
+  IndexJob,
+  ItemSearchState,
+} from '../../shared/search-scope';
 
 /**
  * A file whose FileId changed while it stayed the same file: the editor's save
@@ -35,6 +40,8 @@ export type WorkerCall =
   | { method: 'includedItems' }
   | { method: 'fileChanged'; change: FileChange }
   | { method: 'refresh' }
+  /** The marks next to names (`searchScope.itemStates`) of items main found on disk. */
+  | { method: 'itemStates'; items: MarkedItem[] }
   | { method: 'cancelJob'; jobId: string }
   | { method: 'confirmJob'; jobId: string }
   | ({ method: 'search' } & BodySearchRequest)
@@ -49,6 +56,15 @@ export type WorkerCall =
   | { method: 'conversation'; conversationId: string }
   /** The document content questions stored for a folder with the published index (AIF-44). */
   | { method: 'folderQuestions'; folder: string };
+
+/**
+ * An item whose mark main asks for, with its kind as the file list shows it:
+ * a symbolic link takes the kind of what it points to (`list-folder.ts`).
+ */
+export interface MarkedItem {
+  path: string;
+  folder: boolean;
+}
 
 /**
  * A question to save as an `incomplete` turn. With `conversationId` it goes
@@ -148,6 +164,8 @@ export interface WorkerCallResults {
   /** The job queued to follow the change, or null when the change is outside the search scope. */
   fileChanged: IndexJob | null;
   refresh: IndexJob;
+  /** The mark of each item, by its path. */
+  itemStates: Record<string, ItemSearchState>;
   cancelJob: null;
   confirmJob: IndexJob;
   search: BodySearchResult;
