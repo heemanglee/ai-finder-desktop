@@ -4,6 +4,28 @@ import type { IndexEvent } from '../../../src/shared/search-scope';
 import { value } from './helpers';
 
 const PROJECT = '/홈/ai-finder';
+const ARCHIVE = '/홈/자료 보관함';
+const NOT_TEXT = `${ARCHIVE}/회의록 서식.html`;
+
+/**
+ * `readText` gives `not-text`, `preview` gives `none`, and a save with the file's
+ * own modification time is still refused as `modified-on-disk`, as main does.
+ */
+async function expectNotText(api: ReturnType<typeof createMockApi>, path: string): Promise<void> {
+  const parent = path.slice(0, path.lastIndexOf('/'));
+  const entry = value(await api.files.listFolder(parent)).entries.find(
+    (item) => item.path === path,
+  );
+  expect(entry).toBeDefined();
+  expect(await api.files.readText(path)).toMatchObject({
+    ok: false,
+    error: { code: 'not-text', path },
+  });
+  expect(value(await api.files.preview(path))).toEqual({ kind: 'none' });
+  expect(
+    await api.files.writeText({ path, text: 'x', modifiedAt: entry?.modifiedAt ?? '' }),
+  ).toMatchObject({ ok: false, error: { code: 'modified-on-disk', path } });
+}
 
 describe('mock preload files', () => {
   it('lists the sidebar places of the prototype with their roles', async () => {
@@ -116,19 +138,32 @@ describe('mock preload files', () => {
 
   it('returns not-text for a file with a text extension that is not text, and previews nothing for it, as main does', async () => {
     const api = createMockApi();
-    const path = '/홈/자료 보관함/회의록 서식.html';
-    const listing = value(await api.files.listFolder('/홈/자료 보관함'));
+    const listing = value(await api.files.listFolder(ARCHIVE));
 
     expect(listing.entries.map(({ name }) => name)).toEqual(['보관함 안내.md', '회의록 서식.html']);
-    expect(await api.files.readText(path)).toMatchObject({
-      ok: false,
-      error: { code: 'not-text', path },
-    });
-    expect(value(await api.files.preview(path))).toEqual({ kind: 'none' });
-    // A save never returns not-text: main refuses it as modified-on-disk.
-    expect(
-      await api.files.writeText({ path, text: 'x', modifiedAt: '2026-12-06T03:00:00.000Z' }),
-    ).toMatchObject({ ok: false, error: { code: 'modified-on-disk' } });
+    await expectNotText(api, NOT_TEXT);
+  });
+
+  it('keeps a file that is not text as not text after a copy, a folder copy, a move, a rename, and the trash, as main moves the bytes as they are', async () => {
+    const api = createMockApi();
+
+    const [copied] = value(
+      await api.files.copy({ sources: [NOT_TEXT], destinationFolder: ARCHIVE }),
+    );
+    expect(copied?.path).toBe(`${ARCHIVE}/회의록 서식 복사본 1.html`);
+    await expectNotText(api, `${ARCHIVE}/회의록 서식 복사본 1.html`);
+
+    value(await api.files.copy({ sources: [ARCHIVE], destinationFolder: PROJECT }));
+    await expectNotText(api, `${PROJECT}/자료 보관함/회의록 서식.html`);
+
+    value(await api.files.move({ sources: [NOT_TEXT], destinationFolder: PROJECT }));
+    await expectNotText(api, `${PROJECT}/회의록 서식.html`);
+
+    value(await api.files.rename(`${PROJECT}/회의록 서식.html`, '서식.txt'));
+    await expectNotText(api, `${PROJECT}/서식.txt`);
+
+    value(await api.files.trash([`${PROJECT}/서식.txt`]));
+    await expectNotText(api, '/휴지통/서식.txt');
   });
 
   it('previews the start of a text file, sample thumbnails, and nothing for other files', async () => {

@@ -187,7 +187,9 @@ export class MockFiles {
     const copy = source.folder
       ? this.tree.addFolder(parent, name, source.modifiedAt)
       : this.tree.addFile(parent, name, source.size, source.modifiedAt, source.body);
+    // Main copies the bytes as they are, so what they hold goes with the copy.
     if (source.thumbnail) copy.thumbnail = source.thumbnail;
+    if (source.notText) copy.notText = true;
     for (const child of this.tree.children(source.id)) this.copyNode(child, copy.id, child.name);
     return copy;
   }
