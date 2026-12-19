@@ -50,6 +50,20 @@ it('skips a document whose extraction throws as unreadable and publishes the res
     done: 3,
     skipped: [{ path: harness.path('b.md'), reason: 'unreadable' }],
   });
+  // The mark next to the name shows the skip as `failed` (AIF-65), both from the
+  // engine's memory and from the stored reason after a restart.
+  const marks = () =>
+    harness.engine.itemStates(
+      ['a.md', 'b.md', 'c.txt'].map((name) => ({ path: harness.path(name), folder: false })),
+    );
+  const expected = {
+    [harness.path('a.md')]: { state: 'indexed' },
+    [harness.path('b.md')]: { state: 'failed', reason: 'unreadable' },
+    [harness.path('c.txt')]: { state: 'indexed' },
+  };
+  expect(marks()).toEqual(expected);
+  harness.restart();
+  expect(marks()).toEqual(expected);
   // The cause is kept with the path, without the document's text.
   expect(log).toEqual([
     `Could not read the text of ${harness.path('b.md')}: No "GlobalWorkerOptions.workerSrc" specified.`,

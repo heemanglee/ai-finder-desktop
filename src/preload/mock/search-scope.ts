@@ -8,7 +8,7 @@ import type {
   SkipReason,
 } from '../../shared/search-scope';
 import { fail, ok } from './result';
-import { fileIdOf, isSupportedDocument, type MockNode, type MockTree } from './tree';
+import { fileIdOf, isSupportedDocument, type MockNode, type MockTree, nodeIdOf } from './tree';
 
 export interface SearchScopeTiming {
   /** Time to scan the scope before documents are processed. The prototype uses 400 ms. */
@@ -333,7 +333,12 @@ export class MockSearchScope {
     }, this.timing.documentMs);
   }
 
-  /** Step 3: publish the processed documents and the removals as one new index version. */
+  /**
+   * Step 3: publish the processed documents and the removals as one new index version.
+   * The problems in the job's range become the ones this job found, as in the
+   * worker's `settleProblems`: a document that can be read again but was not
+   * processed because its text did not change loses its problem too.
+   */
   private finish(job: JobRecord): void {
     const next = new Map(this.published);
     for (const id of job.removed) next.delete(id);
@@ -341,9 +346,13 @@ export class MockSearchScope {
       const doc = this.tree.get(id);
       if (!doc?.body) continue;
       next.set(id, doc.body);
-      this.problems.delete(id);
     }
     this.published = next;
+    for (const doc of this.scope(job)) this.problems.delete(doc.id);
+    for (const item of job.skipped) {
+      const id = nodeIdOf(item.fileId);
+      if (id !== undefined) this.problems.set(id, item.reason);
+    }
     job.status = 'done';
     job.timer = undefined;
     this.emit({ type: 'published', jobId: job.id, indexVersion: ++this.indexVersion });

@@ -3,14 +3,20 @@ import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import type { FileId } from '../../shared/files';
 import type { ApiErrorCode } from '../../shared/result';
-import type { IncludedItem, IndexEvent, IndexJob, SkipReason } from '../../shared/search-scope';
+import type {
+  IncludedItem,
+  IndexEvent,
+  IndexJob,
+  ItemSearchState,
+  SkipReason,
+} from '../../shared/search-scope';
 import { isInTrash } from '../../shared/trash';
 import { chunkText } from './chunk';
 import { EMBEDDING_BATCH, type Embedder } from './embedder';
 import { documentKind, extractText, maxFileBytes, type Extraction } from './extract';
 import { nodeFileSystem, skipReasonOf, type FileSystem } from './file-system';
 import type { IndexStore, LiveFile } from './index-store';
-import type { FileChange } from './protocol';
+import type { FileChange, MarkedItem } from './protocol';
 import { isHiddenName, walk, yieldToEventLoop, type FoundDocument } from './scan';
 
 /**
@@ -26,6 +32,8 @@ const LIVE = new Set<IndexJob['status']>([
   'awaiting-confirmation',
   'running',
 ]);
+/** Statuses of the job that holds the queue, as the prototype's `activeJob`. */
+const ACTIVE = new Set<IndexJob['status']>(['scanning', 'awaiting-confirmation', 'running']);
 
 export class EngineError extends Error {
   constructor(
@@ -67,6 +75,8 @@ interface Job {
   gone: string[];
   abort: AbortController;
   confirm?: ((go: boolean) => void) | undefined;
+  /** Paths of the documents to process, in processing order. Known after scanning. */
+  queue: string[];
 }
 
 interface Move {
@@ -115,6 +125,16 @@ export class IndexingEngine {
   /** Newest first. */
   private list: Job[] = [];
   private active: Job | undefined;
+  /**
+   * Why documents could not be indexed, by path: the prototype's `problems`.
+   * A job's skips show from the moment it finds them. When a job publishes,
+   * it replaces what earlier jobs said about the documents in its range, and
+   * taking items out of the search scope drops theirs. Skips that last (such
+   * as a PDF without text) are also in the published skip records, which
+   * outlive the worker; skips of documents that cannot be read now are known
+   * only here.
+   */
+  private readonly problems = new Map<string, SkipReason>();
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -195,6 +215,8 @@ export class IndexingEngine {
     const target = this.trim(path);
     this.cancelJobsUnder(target);
     this.store.excludeScope(target);
+    for (const path of [...this.problems.keys()])
+      if (!this.store.inScope(path)) this.problems.delete(path);
   }
 
   /** The included items, each with the exclusions recorded under it. */
@@ -294,6 +316,69 @@ export class IndexingEngine {
     return this.list.map(snapshot);
   }
 
+  /**
+   * The mark next to each item's name, in the order of the prototype's
+   * `itemState`: the progress of the job that holds the queue, then why a file
+   * could not be indexed, then the published index. Staged results of a job
+   * that has not published never make an item `indexed`. A folder is `indexed`
+   * when a published file is anywhere below it.
+   */
+  itemStates(items: MarkedItem[]): Record<string, ItemSearchState> {
+    const progress = this.progress();
+    const states: Record<string, ItemSearchState> = {};
+    for (const { path, folder } of items) {
+      const target = this.trim(path);
+      states[path] = progress(target, folder) ?? this.publishedState(target, folder);
+    }
+    return states;
+  }
+
+  /** How the active job marks an item, or undefined when it leaves the item to the later checks. */
+  private progress(): (path: string, folder: boolean) => ItemSearchState | undefined {
+    const job = this.active;
+    if (!job || !ACTIVE.has(job.view.status)) return () => undefined;
+    const { view, queue } = job;
+    if (view.status !== 'running') {
+      // Scanning or awaiting confirmation: the job's range is busy. A refresh
+      // of the whole search scope covers every included item.
+      const busy =
+        view.rootPath === null ? this.includeEntries() : new Set<string>([view.rootPath]);
+      return (path, folder) => (folder && busy.has(path) ? { state: 'busy' } : undefined);
+    }
+    // Documents skipped while processing are left to the skip check, as the
+    // prototype never queues the documents it skips.
+    const skipped = new Set(view.skipped.map((item) => item.path));
+    const order = new Map(queue.map((path, index) => [path, index]));
+    // The job's root and every folder holding a document still to process,
+    // at any depth: the prototype's `within(parent, folder)`.
+    const pending = new Set<string>();
+    for (const doc of queue.slice(view.done))
+      for (let folder = this.path.dirname(doc); !pending.has(folder);) {
+        pending.add(folder);
+        const parent = this.path.dirname(folder);
+        if (parent === folder) break;
+        folder = parent;
+      }
+    if (view.rootPath !== null) pending.add(view.rootPath);
+    return (path, folder) => {
+      if (folder) return pending.has(path) ? { state: 'busy' } : undefined;
+      const index = order.get(path);
+      if (index === undefined || skipped.has(path)) return undefined;
+      if (index < view.done) return { state: 'processed' };
+      return { state: index === view.done ? 'busy' : 'queued' };
+    };
+  }
+
+  /** A file's skip reason, then the published index. */
+  private publishedState(path: string, folder: boolean): ItemSearchState {
+    if (folder) return this.store.hasLiveFileUnder(path) ? { state: 'indexed' } : null;
+    const reason =
+      this.problems.get(path) ?? (this.store.skipReasonAt(path) as SkipReason | undefined);
+    if (reason && this.store.inScope(path) && !this.inTrash(path))
+      return { state: 'failed', reason };
+    return this.store.hasLiveFileAt(path) ? { state: 'indexed' } : null;
+  }
+
   private enqueue(rootPath: string | null, newlyIncluded: string[], gone: string[] = []): IndexJob {
     // A refresh merges into a waiting refresh whose range overlaps it.
     if (newlyIncluded.length === 0) {
@@ -330,6 +415,7 @@ export class IndexingEngine {
       pending: newlyIncluded.length > 0,
       gone,
       abort: new AbortController(),
+      queue: [],
     };
     this.list.unshift(job);
     this.emit({ type: 'job-queued', job: snapshot(job) });
@@ -358,6 +444,8 @@ export class IndexingEngine {
       view.status = 'scanning';
       this.emit({ type: 'scan-started', jobId: view.id });
       const plan = await this.scan(job);
+      job.queue = plan.process.map((doc) => doc.path);
+      for (const item of plan.skipped) this.problems.set(item.path, item.reason);
       view.total = plan.process.length;
       view.removed = plan.removed;
       view.other = plan.other;
@@ -399,6 +487,7 @@ export class IndexingEngine {
         this.store.unstageOutOfScope(view.id);
         indexVersion = this.store.publish(view.id, plan.deletedRoots);
       }
+      this.settleProblems(job);
       this.finish(job, 'done');
       this.emit({ type: 'published', jobId: view.id, indexVersion });
     } catch (error) {
@@ -703,6 +792,7 @@ export class IndexingEngine {
 
     const skipped = (reason: SkipReason) => {
       view.skipped.push({ fileId, path: doc.path, reason });
+      this.problems.set(doc.path, reason);
       view.done += 1;
       this.emit({ type: 'document-skipped', jobId: view.id, fileId, path: doc.path, reason });
     };
@@ -778,6 +868,18 @@ export class IndexingEngine {
     } catch (error) {
       return { reason: skipReasonOf(error) };
     }
+  }
+
+  /**
+   * A job that published replaces what earlier jobs said about the documents
+   * in its range: only the skips it found itself stay.
+   */
+  private settleProblems(job: Job): void {
+    const root = job.view.rootPath;
+    const found = new Set(job.view.skipped.map((item) => item.path));
+    for (const path of [...this.problems.keys()])
+      if ((root === null || this.isSameOrUnder(path, root)) && !found.has(path))
+        this.problems.delete(path);
   }
 
   /** The job passed the confirmation step: its items are now ordinary parts of the scope. */
