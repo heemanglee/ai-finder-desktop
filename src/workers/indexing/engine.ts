@@ -7,7 +7,7 @@ import type { IncludedItem, IndexEvent, IndexJob, SkipReason } from '../../share
 import { isInTrash } from '../../shared/trash';
 import { chunkText } from './chunk';
 import { EMBEDDING_BATCH, type Embedder } from './embedder';
-import { documentKind, extractText, maxFileBytes } from './extract';
+import { documentKind, extractText, maxFileBytes, type Extraction } from './extract';
 import { nodeFileSystem, skipReasonOf, type FileSystem } from './file-system';
 import type { IndexStore, LiveFile } from './index-store';
 import type { FileChange } from './protocol';
@@ -48,6 +48,11 @@ interface EngineOptions {
   confirmationThreshold?: number;
   /** Called when the queue becomes empty, so the embedding model can be unloaded later. */
   onIdle?: () => void;
+  /**
+   * Where the reason a document could not be read goes. Defaults to
+   * `console.error`, which the utility process passes to main's standard error.
+   */
+  log?: (message: string) => void;
 }
 
 interface Job {
@@ -106,6 +111,7 @@ export class IndexingEngine {
   private readonly home: string;
   private readonly threshold: number;
   private readonly onIdle: (() => void) | undefined;
+  private readonly log: (message: string) => void;
   /** Newest first. */
   private list: Job[] = [];
   private active: Job | undefined;
@@ -121,6 +127,11 @@ export class IndexingEngine {
     this.path = this.separator === '\\' ? win32 : posix;
     this.threshold = options.confirmationThreshold ?? CONFIRMATION_THRESHOLD;
     this.onIdle = options.onIdle;
+    this.log =
+      options.log ??
+      ((message) => {
+        console.error(message);
+      });
 
     // Jobs do not survive a restart. Items still waiting for confirmation were
     // never confirmed, so the scope goes back to what it was before they were
@@ -705,7 +716,14 @@ export class IndexingEngine {
       return;
     }
     const contentHash = sha256(bytes);
-    const extraction = await extractText(doc.kind, bytes);
+    // A document whose text cannot be read is skipped on its own (MVP specification,
+    // "지원하지 않는 파일과 건너뜀 사유"); an error the extractor did not expect is no
+    // reason to fail the job and leave every other document unpublished. The error
+    // is logged with the path only, never the document's text.
+    const extraction = await extractText(doc.kind, bytes).catch((error: unknown): Extraction => {
+      this.log(`Could not read the text of ${doc.path}: ${errorMessage(error)}`);
+      return { skip: 'unreadable' };
+    });
     if ('skip' in extraction) {
       const live =
         this.store.liveFile(doc.key) ??
