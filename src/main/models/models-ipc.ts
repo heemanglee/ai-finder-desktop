@@ -1,10 +1,6 @@
 import { IPC } from '../../shared/ipc-channels';
 import type { ModelInstaller, ModelStatuses } from './model-installer';
-
-/** The parts of `ipcMain` used here, so the handlers can be tested without Electron. */
-interface IpcMainLike {
-  handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
-}
+import type { IpcMainLike } from '../ipc-main-like';
 
 /**
  * Handles `models.status` and `models.install`, and sends every status change

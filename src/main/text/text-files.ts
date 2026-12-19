@@ -5,7 +5,7 @@ import { isAbsolute } from 'node:path';
 import type { FileEntry, FileId, TextFile } from '../../shared/files';
 import type { Result } from '../../shared/result';
 import { fail, failFromError, ok } from '../file-ops/errors';
-import { fileIdOf, readEntry } from '../file-ops/file-entry';
+import { fileIdAt, fileIdOf, readEntry } from '../files/file-entry';
 import { SaveRefused, type SaveSteps, defaultSaveSteps, replaceContents } from './atomic-write';
 import { type TextFormat, decodeText, encodeText } from './encoding';
 import { MAX_EDITOR_FILE_BYTES } from './limits';
@@ -199,7 +199,7 @@ export class TextFiles {
       const { bytes } = encodeText(file.text, format);
       if (bytes.length > MAX_EDITOR_FILE_BYTES) return tooLarge(path, bytes.length);
 
-      const previousId = (await readEntry(path)).id;
+      const previousId = await fileIdAt(path);
       await replaceContents(real, bytes, before, this.steps, this.options.platform);
 
       const after = await newModificationTime(real, before);

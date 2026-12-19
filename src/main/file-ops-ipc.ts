@@ -5,11 +5,9 @@ import { ipcInput } from '../shared/ipc-schemas';
 import type { Result } from '../shared/result';
 import { FileOps } from './file-ops/file-ops';
 import { requestScopeUpdate } from './scope-updates';
+import type { IpcMainLike } from './ipc-main-like';
 
-/** The parts of `ipcMain` used here, so the handlers can be tested without Electron. */
-export interface IpcMainLike {
-  handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
-}
+export type { IpcMainLike } from './ipc-main-like';
 
 function invalidInput(error: z.ZodError): Result<never> {
   return { ok: false, error: { code: 'invalid-input', message: error.message } };

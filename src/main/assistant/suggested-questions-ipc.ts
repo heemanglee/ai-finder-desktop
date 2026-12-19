@@ -2,11 +2,9 @@ import { IPC } from '../../shared/ipc-channels';
 import { ipcInput } from '../../shared/ipc-schemas';
 import { fail } from '../files/errors';
 import { type ContentQuestionsFn, suggestedQuestions } from './suggested-questions';
+import type { IpcMainLike } from '../ipc-main-like';
 
-/** The parts of `ipcMain` used here, so the handler can be tested without Electron. */
-export interface SuggestedQuestionsIpcMainLike {
-  handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
-}
+export type { IpcMainLike as SuggestedQuestionsIpcMainLike } from '../ipc-main-like';
 
 /**
  * Handles `assistant.suggestedQuestions`. The path is validated with
@@ -15,7 +13,7 @@ export interface SuggestedQuestionsIpcMainLike {
  * questions of a folder it has left.
  */
 export function registerSuggestedQuestionsIpc(
-  ipcMain: SuggestedQuestionsIpcMainLike,
+  ipcMain: IpcMainLike,
   contentQuestions: ContentQuestionsFn,
 ): void {
   ipcMain.handle(IPC.assistant.suggestedQuestions, async (_event, path) => {

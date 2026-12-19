@@ -1,10 +1,6 @@
 import { IPC } from '../shared/ipc-channels';
 import type { Result } from '../shared/result';
-
-/** The parts of `ipcMain` used here, so the handler can be tested without Electron. */
-interface IpcMainLike {
-  handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
-}
+import type { IpcMainLike } from './ipc-main-like';
 
 /**
  * The Full Disk Access page of System Settings. On macOS 27.3 (2026-12-19,

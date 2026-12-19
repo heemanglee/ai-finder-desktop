@@ -6,15 +6,11 @@ import type { Result } from '../shared/result';
 import type { IndexEvent, IndexJob, ItemSearchState } from '../shared/search-scope';
 import { isInTrash } from '../shared/trash';
 import type { MarkedItem } from '../workers/indexing/protocol';
-import { itemKindAt } from './files/list-folder';
+import { itemKindAt } from './files/file-entry';
 import type { IndexingWorker } from './indexing-worker';
 import { JobMirror } from './job-mirror';
 import { setScopeUpdateHandler } from './scope-updates';
-
-/** The parts of `ipcMain` used here, so the handlers can be tested without Electron. */
-export interface IpcMainLike {
-  handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
-}
+import type { IpcMainLike } from './ipc-main-like';
 
 type Broadcast = (channel: string, payload: IndexEvent) => void;
 

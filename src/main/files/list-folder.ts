@@ -1,49 +1,10 @@
-import { lstat, readdir, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import type { FileEntry, FileId, FolderListing } from '../../shared/files';
+import type { FileEntry, FolderListing } from '../../shared/files';
 import type { Result } from '../../shared/result';
 import { fail, failFromError } from './errors';
+import { entryAt } from './file-entry';
 import { type SystemHiddenReader, hiddenRules, readSystemHiddenNames } from './hidden';
-
-/**
- * Reads one item. The id comes from the item itself (`lstat`), so a symbolic
- * link keeps its own id. Kind, size, and time come from what the link points
- * to, so a link to a folder opens like a folder. A broken link is listed as a file.
- */
-async function entryAt(path: string, name: string, hidden: boolean): Promise<FileEntry> {
-  const { own, target } = await statAt(path);
-  const kind = kindOf(target);
-  return {
-    // The OS file number: device and inode on macOS, volume serial and file index on Windows.
-    id: `${own.dev.toString()}:${own.ino.toString()}` as FileId,
-    path,
-    name,
-    kind,
-    size: kind === 'folder' ? 0 : Number(target.size),
-    modifiedAt: new Date(Number(target.mtimeMs)).toISOString(),
-    hidden,
-  };
-}
-
-/** The item itself and, for a symbolic link, what it points to. A broken link is its own target. */
-async function statAt(path: string) {
-  const own = await lstat(path, { bigint: true });
-  const target = own.isSymbolicLink() ? await stat(path, { bigint: true }).catch(() => own) : own;
-  return { own, target };
-}
-
-function kindOf(target: { isDirectory(): boolean }): FileEntry['kind'] {
-  return target.isDirectory() ? 'folder' : 'file';
-}
-
-/**
- * Whether an item is a file or a folder, decided the way `listFolder` lists it:
- * a link takes the kind of what it points to, and a broken link is a file.
- * Rejects when the item cannot be checked, such as when it does not exist.
- */
-export async function itemKindAt(path: string): Promise<FileEntry['kind']> {
-  return kindOf((await statAt(path)).target);
-}
 
 /** The name shown for a folder. A drive or file system root has no base name, so it shows the path. */
 function nameOf(path: string): string {
