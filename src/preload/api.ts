@@ -77,5 +77,8 @@ export function createApi(ipc: IpcRendererLike, nodePlatform: string): AiFinderA
       install: call(IPC.models.install),
       onStatus: (listener) => subscribe(IPC.models.statusChanged, listener),
     },
+    system: {
+      openAccessSettings: call(IPC.system.openAccessSettings),
+    },
   };
 }
