@@ -90,6 +90,8 @@ function Editor({ entry, file }: { entry: FileEntry; file: TextFile }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const saving = useRef(false);
+  /** Set when the editor closes itself, so its close event can tell other closes apart. */
+  const closing = useRef(false);
   /** Where the cursor and the scroll were when the confirmation opened. */
   const place = useRef({ start: 0, end: 0, scrollTop: 0 });
   const [text, setText] = useState(file.text);
@@ -113,6 +115,7 @@ function Editor({ entry, file }: { entry: FileEntry; file: TextFile }) {
 
   /** Closes the editor and gives the focus back to the file's item. */
   const close = () => {
+    closing.current = true;
     // Closing the dialog first makes the list leave the inert state, so it can take the focus.
     dialog.current?.close();
     useUiStore.getState().closeDocument();
@@ -201,12 +204,31 @@ function Editor({ entry, file }: { entry: FileEntry; file: TextFile }) {
     else requestClose();
   };
 
+  /**
+   * The browser closed the editor without `close`: a close request the page
+   * could not cancel. The edits must not be lost and the window must not stay
+   * closed while `openedDocument` still names it, so an editor with changes
+   * opens again with the text as it was, and one without finishes closing.
+   */
+  const onClosedByBrowser = () => {
+    if (closing.current) return;
+    const node = dialog.current;
+    if (!dirty || !node) {
+      close();
+      return;
+    }
+    rememberPlace();
+    node.showModal();
+    backToText();
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === 'Escape') {
-      // Esc is handled here rather than in the dialog's cancel event. Chromium
-      // stops letting a page cancel that event after the second Esc in a row
-      // without other input, and the editor would then close with the edits
-      // (checked in an Electron 45 window, AIF-23).
+      // Esc is handled here rather than in the dialog's cancel event. A key
+      // press is not a user activation, so after an Esc or two in a row
+      // Chromium makes the cancel event impossible to cancel, and the editor
+      // would close with the edits. Preventing the keydown keeps Esc from
+      // becoming a close request at all (checked in an Electron 45 window, AIF-23).
       event.preventDefault();
       if (!event.nativeEvent.isComposing) requestClose();
       return;
@@ -228,6 +250,7 @@ function Editor({ entry, file }: { entry: FileEntry; file: TextFile }) {
         className="doc-window"
         aria-labelledby="editor-title"
         onKeyDown={onKeyDown}
+        onClose={onClosedByBrowser}
         onCancel={(event) => {
           // Other close requests ask first as Esc does.
           event.preventDefault();
@@ -311,7 +334,17 @@ function CloseConfirm({ name, onChoice }: { name: string; onChoice: (choice: str
       role="alertdialog"
       aria-labelledby="close-confirm-title"
       aria-describedby="close-confirm-text"
-      // The buttons close the form with their value, and Esc with an empty one.
+      onKeyDown={(event) => {
+        // Esc is 취소, handled here for the same reason as in the editor. Left
+        // to the browser, Esc pressed again and again ends in a close request
+        // that cannot be cancelled, and as this dialog opened without a user
+        // activation it also closes the editor under it (AIF-23).
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        dialog.current?.close('cancel');
+      }}
+      // The buttons close the form with their value. Any other close counts as 취소.
       onClose={() => {
         onChoice(dialog.current?.returnValue ?? '');
       }}

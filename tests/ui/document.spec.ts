@@ -211,6 +211,63 @@ test.describe('editor', () => {
     expect(await readClaude(page)).toBe('@AGENTS.md');
   });
 
+  test('Esc while a Korean character is being composed neither asks nor closes', async ({
+    page,
+  }) => {
+    await editClaude(page);
+    const composingEscape = (selector: string) =>
+      page.locator(selector).evaluate((node) => {
+        node.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            isComposing: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    await composingEscape('#editor-text');
+    await expect(confirm(page)).toBeHidden();
+    await expect(editor(page)).toBeVisible();
+
+    // Without changes either, a composing Esc does not close the editor.
+    await content(page).fill('@AGENTS.md');
+    await expect(edited(page)).toBeHidden();
+    await composingEscape('#editor-text');
+    await expect(editor(page)).toBeVisible();
+  });
+
+  test('an editor the browser closes on its own opens again with the edits, or finishes closing', async ({
+    page,
+  }) => {
+    // A close request the page cannot cancel closes the dialog without the editor's close.
+    const browserClose = () =>
+      page.locator('#editor').evaluate((node: HTMLDialogElement) => {
+        node.close();
+      });
+    await editClaude(page);
+    await content(page).evaluate((field: HTMLTextAreaElement) => {
+      field.setSelectionRange(4, 4);
+    });
+    await browserClose();
+    await expect(editor(page)).toBeVisible();
+    await expect(content(page)).toBeFocused();
+    await expect(content(page)).toHaveValue('@AGENTS.md 편집');
+    expect(await placeOf(page)).toMatchObject({ start: 4, end: 4 });
+    // It is still a modal dialog, so Esc asks as before.
+    await page.keyboard.press('Escape');
+    await expect(confirm(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(confirm(page)).toBeHidden();
+
+    await content(page).fill('@AGENTS.md');
+    await browserClose();
+    await expect(page.locator('#editor')).toHaveCount(0);
+    // The same file opens again.
+    await row(page, 'CLAUDE.md').dblclick();
+    await expect(content(page)).toHaveValue('@AGENTS.md');
+  });
+
   test('a failed save from the confirmation closes only the confirmation and tells why', async ({
     page,
   }) => {
