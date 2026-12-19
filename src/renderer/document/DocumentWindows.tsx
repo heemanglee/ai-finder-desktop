@@ -316,6 +316,20 @@ function Editor({ entry, file }: { entry: FileEntry; file: TextFile }) {
 function CloseConfirm({ name, onChoice }: { name: string; onChoice: (choice: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
+  const chosen = useRef(false);
+
+  /**
+   * Closes the confirmation and hands over the choice in the same task. The
+   * close event comes in a later task, and until then the editor already takes
+   * typing: a choice handed over there put the cursor back over a selection
+   * made in between, so the next typing went into the middle of the text (AIF-76).
+   */
+  const choose = (choice: string) => {
+    if (chosen.current) return;
+    chosen.current = true;
+    if (dialog.current?.open) dialog.current.close(choice);
+    onChoice(choice);
+  };
 
   useEffect(() => {
     const node = dialog.current;
@@ -342,14 +356,22 @@ function CloseConfirm({ name, onChoice }: { name: string; onChoice: (choice: str
         if (event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
-        dialog.current?.close('cancel');
+        choose('cancel');
       }}
-      // The buttons close the form with their value. Any other close counts as 취소.
+      // A close this dialog did not make itself counts as 취소.
       onClose={() => {
-        onChoice(dialog.current?.returnValue ?? '');
+        choose('cancel');
       }}
     >
-      <form method="dialog">
+      <form
+        method="dialog"
+        onSubmit={(event) => {
+          // The buttons choose with their value, closing the dialog in `choose`.
+          event.preventDefault();
+          const { submitter } = event.nativeEvent;
+          choose(submitter instanceof HTMLButtonElement ? submitter.value : 'cancel');
+        }}
+      >
         <h2 id="close-confirm-title">{`‘${name}’의 변경 내용을 저장할까요?`}</h2>
         <p id="close-confirm-text">저장하지 않으면 고친 내용이 사라져요.</p>
         <div className="end">
