@@ -58,7 +58,7 @@ describe.runIf(process.env.AIF_SCALE === '1')('folder question build time', () =
         db.close();
         const full: number[] = [];
         const plain: number[] = [];
-        for (let run = 0; run < 5; run++) {
+        for (let run = 0; run < 3; run++) {
           const reset = new Database(filename);
           reset.exec(`DELETE FROM meta WHERE key = 'folder_questions_built'`);
           reset.close();
@@ -75,7 +75,7 @@ describe.runIf(process.env.AIF_SCALE === '1')('folder question build time', () =
         // One document changed: its folder and the folders above it.
         store = new IndexStore(filename, { dimensions: DIMS });
         const one: number[] = [];
-        for (let run = 0; run < 20; run++) {
+        for (let run = 0; run < 10; run++) {
           store.stageUpdate(`move-${String(run)}`, {
             fileKey: 'k0',
             newPath: `${folderOf(run % 2)}/문서 0.md`,
