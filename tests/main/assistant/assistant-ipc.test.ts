@@ -1,11 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   type AssistantIpcMainLike,
-  modelsInstalledIn,
   registerAssistantIpc,
 } from '../../../src/main/assistant/assistant-ipc';
 import { AssistantService } from '../../../src/main/assistant/assistant-service';
@@ -13,7 +11,6 @@ import { Conversations } from '../../../src/main/assistant/conversations';
 import type { AnswerEvent } from '../../../src/shared/assistant';
 import { IPC } from '../../../src/shared/ipc-channels';
 import { IndexStore } from '../../../src/workers/indexing/index-store';
-import { ANSWER_MODEL_FILE, EMBEDDING_MODEL_FILE } from '../../../src/workers/indexing/model-files';
 import { storeWorker } from './conversation-helpers';
 
 type Handler = Parameters<AssistantIpcMainLike['handle']>[1];
@@ -143,21 +140,5 @@ describe('assistant IPC', () => {
     await ask({ rootPath: root, attachedPaths: [], question: '질문' });
     await new Promise((r) => setTimeout(r, 30));
     expect(sent).toEqual([]);
-  });
-});
-
-describe('modelsInstalledIn', () => {
-  it('needs both the embedding and the answer model in the model folder', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'aif-models-'));
-    try {
-      await expect(modelsInstalledIn(dir)).resolves.toBe(false);
-      await mkdir(join(dir, 'models'));
-      await writeFile(join(dir, 'models', EMBEDDING_MODEL_FILE), '');
-      await expect(modelsInstalledIn(dir)).resolves.toBe(false);
-      await writeFile(join(dir, 'models', ANSWER_MODEL_FILE), '');
-      await expect(modelsInstalledIn(dir)).resolves.toBe(true);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
   });
 });

@@ -42,6 +42,11 @@ export const IPC = {
   models: {
     status: 'models:status',
     install: 'models:install',
+    /** Event: the status of both models, sent to every window. */
     statusChanged: 'models:statusChanged',
+  },
+  system: {
+    /** Takes no input. */
+    openAccessSettings: 'system:openAccessSettings',
   },
 } as const;
