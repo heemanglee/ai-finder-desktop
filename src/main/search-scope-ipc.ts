@@ -32,12 +32,14 @@ function invalid(error: z.ZodError): Result<never> {
  * progress events to every window. Main only validates input and relays: the
  * scope entries, scanning, text extraction, and embedding live in the worker
  * process. Changes the app makes to files reach the worker through
- * `requestScopeUpdate`.
+ * `requestScopeUpdate`. `embeddingReady` tells whether the embedding model is
+ * installed, which `include` and `refresh` need.
  */
 export function registerSearchScopeIpc(
   ipcMain: IpcMainLike,
   worker: IndexingWorker,
   broadcast: Broadcast,
+  embeddingReady: () => Promise<boolean>,
   trash: TrashLocation = { platform: process.platform, home: homedir() },
 ): JobMirror {
   const mirror = new JobMirror();
@@ -51,6 +53,24 @@ export function registerSearchScopeIpc(
     for (const event of mirror.failLive('The indexing worker stopped.'))
       broadcast(IPC.searchScope.event, event);
   });
+
+  // `include` and `refresh` check the embedding model before a job is made,
+  // the way `ask` checks the models before its paths (preload API, "검색 대상
+  // 작업 전 모델 확인"). Without it the job would fail on its first document.
+  const modelMissing = async (): Promise<Result<never> | null> => {
+    let ready: boolean;
+    try {
+      ready = await embeddingReady();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, error: { code: 'internal', message } };
+    }
+    if (ready) return null;
+    return {
+      ok: false,
+      error: { code: 'model-not-installed', message: 'The embedding model is not installed.' },
+    };
+  };
 
   const remember = (result: Result<IndexJob>) => {
     if (result.ok) mirror.upsert(result.value);
@@ -77,6 +97,8 @@ export function registerSearchScopeIpc(
           path: parsed.data,
         },
       };
+    const missing = await modelMissing();
+    if (missing) return missing;
     return remember(await worker.request({ method: 'include', path: parsed.data }));
   });
 
@@ -88,9 +110,11 @@ export function registerSearchScopeIpc(
 
   ipcMain.handle(IPC.searchScope.includedItems, () => worker.request({ method: 'includedItems' }));
 
-  ipcMain.handle(IPC.searchScope.refresh, async () =>
-    remember(await worker.request({ method: 'refresh' })),
-  );
+  ipcMain.handle(IPC.searchScope.refresh, async () => {
+    const missing = await modelMissing();
+    if (missing) return missing;
+    return remember(await worker.request({ method: 'refresh' }));
+  });
 
   ipcMain.handle(IPC.searchScope.cancelJob, async (_event, jobId) => {
     const parsed = ipcInput.jobId.safeParse(jobId);
