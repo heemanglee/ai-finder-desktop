@@ -114,6 +114,23 @@ describe('mock preload files', () => {
     expect(value(await api.files.readText(`${PROJECT}/CLAUDE.md`)).text).toBe('바뀐 내용');
   });
 
+  it('returns not-text for a file with a text extension that is not text, and previews nothing for it, as main does', async () => {
+    const api = createMockApi();
+    const path = '/홈/자료 보관함/회의록 서식.html';
+    const listing = value(await api.files.listFolder('/홈/자료 보관함'));
+
+    expect(listing.entries.map(({ name }) => name)).toEqual(['보관함 안내.md', '회의록 서식.html']);
+    expect(await api.files.readText(path)).toMatchObject({
+      ok: false,
+      error: { code: 'not-text', path },
+    });
+    expect(value(await api.files.preview(path))).toEqual({ kind: 'none' });
+    // A save never returns not-text: main refuses it as modified-on-disk.
+    expect(
+      await api.files.writeText({ path, text: 'x', modifiedAt: '2026-12-06T03:00:00.000Z' }),
+    ).toMatchObject({ ok: false, error: { code: 'modified-on-disk' } });
+  });
+
   it('previews the start of a text file and nothing for other files, as main does', async () => {
     const api = createMockApi();
 
