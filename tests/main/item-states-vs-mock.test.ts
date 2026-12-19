@@ -38,10 +38,21 @@ const CHECKPOINTS = [
   'two documents processed, the third in progress',
   'published',
   'refreshed after one document emptied and one locked',
+  'refreshed after the lock ended, its text back to the published one',
   'docs/a taken out',
   'docs taken out',
 ] as const;
 type Run = Record<(typeof CHECKPOINTS)[number], Marks>;
+
+// The scenario leaves out the two cases where main and the mock differ on
+// purpose (MVP spec, "`itemStates` main 구현에서 정한 세부" 6):
+// - an empty document is `queued` in main until the worker reads it, and
+//   `failed` in the mock from the scan on. The empty document is compared only
+//   after the job publishes.
+// - a locked document whose file did not change is not read again by main, so
+//   it stays `indexed`; the mock skips it at every scan. lock.md is locked only
+//   while its file differs from the published one.
+const LOCKED_TEXT = '잠기기 전에 고친 내용';
 
 /** The scenario on the mock preload's search scope, with its timers: scan 400 ms, 600 ms per document. */
 function runMock(): Run {
@@ -94,11 +105,25 @@ function runMock(): Run {
     const lock = nodes.get('docs/lock.md');
     if (!fail || !lock) throw new Error('Missing sample files.');
     fail.body = '';
-    lock.body = '잠기기 전에 고친 내용';
+    lock.body = LOCKED_TEXT;
     unavailable.add(abs('docs/lock.md'));
     scope.refresh();
     vi.runAllTimers();
     run['refreshed after one document emptied and one locked'] = marks();
+
+    // The lock ends and the file holds the published text again: the job does
+    // not process it, and publishing clears its problem.
+    lock.body = FILES['docs/lock.md'] ?? '';
+    unavailable.delete(abs('docs/lock.md'));
+    const started: string[] = [];
+    const stopListening = scope.onEvent((event) => {
+      if (event.type === 'document-started') started.push(event.path);
+    });
+    scope.refresh();
+    vi.runAllTimers();
+    stopListening();
+    if (started.length > 0) throw new Error(`The mock processed ${started.join(', ')} again.`);
+    run['refreshed after the lock ended, its text back to the published one'] = marks();
 
     scope.exclude(abs('docs/a'));
     run['docs/a taken out'] = marks();
@@ -217,11 +242,23 @@ async function runMain(): Promise<Run> {
   run.published = await marks();
 
   writeFileSync(abs('docs/fail.md'), '');
-  writeFileSync(abs('docs/lock.md'), '잠기기 전에 고친 내용');
+  writeFileSync(abs('docs/lock.md'), LOCKED_TEXT);
   locked = abs('docs/lock.md');
   const refreshed = await invoke<IndexJob>(IPC.searchScope.refresh);
   await published(refreshed.id);
   run['refreshed after one document emptied and one locked'] = await marks();
+
+  // Writing the published text back changes the file's time, so the worker
+  // reads it, finds the published text, and does not process it.
+  writeFileSync(abs('docs/lock.md'), FILES['docs/lock.md'] ?? '');
+  locked = '';
+  const unlocked = await invoke<IndexJob>(IPC.searchScope.refresh);
+  await published(unlocked.id);
+  const processed = events.flatMap((e) =>
+    e.type === 'document-started' && e.jobId === unlocked.id ? [e.path] : [],
+  );
+  if (processed.length > 0) throw new Error(`The worker processed ${processed.join(', ')} again.`);
+  run['refreshed after the lock ended, its text back to the published one'] = await marks();
 
   await invoke(IPC.searchScope.exclude, abs('docs/a'));
   run['docs/a taken out'] = await marks();
@@ -255,6 +292,12 @@ describe('marks next to names: the mock preload and main give the same result', 
       'docs/lock.md': { state: 'failed', reason: 'temporarily-unavailable' },
       'docs/a/b': { state: 'indexed' },
       'docs/empty': null,
+    });
+    expect(
+      main['refreshed after the lock ended, its text back to the published one'],
+    ).toMatchObject({
+      'docs/fail.md': { state: 'failed', reason: 'empty' },
+      'docs/lock.md': { state: 'indexed' },
     });
   });
 });
