@@ -3,7 +3,7 @@ import { sortEntries } from '../format';
 import type { FolderView } from '../store/browser-store';
 import { stageEntry, useViewStore } from '../store/view-store';
 import { hasCommandKey, itemProps, moveBy } from './item-events';
-import { PreviewDetails, usePreviewText } from './Preview';
+import { PreviewArt, PreviewDetails, usePreview } from './Preview';
 
 /**
  * The gallery view: a large preview of a selected item (the first item when
@@ -18,7 +18,7 @@ export function GalleryView({ view }: { view: FolderView }) {
 
   const items = sortEntries(view.entries, sort);
   const shown = stageEntry(items, selected, focus);
-  const text = usePreviewText(shown);
+  const preview = usePreview(shown);
   if (!shown) return null;
 
   const chosen = (path: string) =>
@@ -28,14 +28,15 @@ export function GalleryView({ view }: { view: FolderView }) {
     <div className="gallery">
       <div className="stage">
         <div className="stage-art">
-          <FileIcon name={shown.name} kind={shown.kind} size={168} />
+          {/* A thumbnail fills the stage's 220 px square (.stage-art). */}
+          <PreviewArt entry={shown} preview={preview} size={168} imageSize={220} />
         </div>
         <PreviewDetails
           className="stage-info"
           entry={shown}
           mark={view.marks[shown.path] ?? null}
           artSize={0}
-          text={text}
+          preview={preview}
         />
       </div>
       <ul className="strip" aria-label="항목" style={{ margin: 0, listStyle: 'none' }}>

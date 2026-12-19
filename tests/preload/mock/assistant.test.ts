@@ -240,8 +240,46 @@ describe('mock preload assistant', () => {
     });
     value(await api.models.install());
 
-    expect(statuses).toEqual([{ embedding: { state: 'ready' }, answer: { state: 'ready' } }]);
+    expect(statuses).toEqual([
+      {
+        embedding: { state: 'ready', totalBytes: 634_554_272 },
+        answer: { state: 'ready', totalBytes: 3_032_091_584 },
+      },
+    ]);
     expect((await api.assistant.ask(request)).ok).toBe(true);
+  });
+
+  it('reports both models missing with their file sizes, which add up to the 3.7 GB the notice shows', async () => {
+    const { api } = setup({ models: 'missing' });
+    const status = value(await api.models.status());
+    expect(status).toEqual({
+      embedding: { state: 'missing', totalBytes: 634_554_272 },
+      answer: { state: 'missing', totalBytes: 3_032_091_584 },
+    });
+    expect(status.embedding.totalBytes + status.answer.totalBytes).toBe(3_666_645_856);
+  });
+
+  it('refuses include and refresh before the embedding model is installed, without making a job', async () => {
+    const { api } = setup({ models: 'missing' });
+    for (const result of [
+      await api.searchScope.include(`${PROJECT}/CLAUDE.md`),
+      await api.searchScope.refresh(),
+    ])
+      expect(result).toMatchObject({ ok: false, error: { code: 'model-not-installed' } });
+    expect(value(await api.searchScope.jobs())).toEqual([]);
+    // Removing an item needs no model.
+    expect((await api.searchScope.exclude(PROJECT)).ok).toBe(true);
+
+    value(await api.models.install());
+    expect((await api.searchScope.refresh()).ok).toBe(true);
+  });
+
+  it('opens the access settings on macOS and refuses on Windows', async () => {
+    expect(await setup().api.system.openAccessSettings()).toEqual({ ok: true, value: null });
+    expect(await setup({ platform: 'win32' }).api.system.openAccessSettings()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-input' },
+    });
   });
 
   it('finds an edited file at once, as the prototype re-reads a saved document', async () => {

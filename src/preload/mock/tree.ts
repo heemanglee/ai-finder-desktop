@@ -29,6 +29,11 @@ export interface MockNode {
    * returns `not-text` for it and `preview` returns `none`, as main does.
    */
   notText?: boolean;
+  /**
+   * The PNG data URL `files.preview` gives for an image or a PDF. The real app
+   * asks the OS for a thumbnail. Sample files without one give `none`.
+   */
+  thumbnail?: string;
 }
 
 /**

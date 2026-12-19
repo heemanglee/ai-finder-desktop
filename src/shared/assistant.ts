@@ -116,8 +116,19 @@ export interface Conversation extends ConversationSummary {
 
 export type ModelName = 'embedding' | 'answer';
 
+/**
+ * The install state of one model. `totalBytes` is the size of the model file
+ * pinned in the app, so the renderer can show sizes and progress in every state.
+ */
 export type ModelStatus =
-  | { state: 'missing' }
+  /** Not downloaded yet. */
+  | { state: 'missing'; totalBytes: number }
   | { state: 'downloading'; receivedBytes: number; totalBytes: number }
-  | { state: 'verify-failed' }
-  | { state: 'ready' };
+  /**
+   * Downloading stopped (network lost, disk full, or the app quit). The bytes
+   * received stay on disk, and the next install resumes from them.
+   */
+  | { state: 'interrupted'; receivedBytes: number; totalBytes: number }
+  /** The whole file arrived but its SHA-256 differed. The file was deleted. */
+  | { state: 'verify-failed'; totalBytes: number }
+  | { state: 'ready'; totalBytes: number };

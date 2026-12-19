@@ -189,3 +189,48 @@ test('새 대화 clears the thread and shows the welcome screen again', async ({
   await expect(page.getByRole('heading', { name: '반가워요!' })).toBeVisible();
   await expect(ui(page).query).toBeFocused();
 });
+
+test('대화 기록 lists conversations last asked first, opens one, and goes back', async ({
+  page,
+}) => {
+  const { panel } = ui(page);
+  const history = page.getByRole('button', { name: '대화 기록' });
+  await openPanel(page);
+
+  await history.click();
+  await expect(history).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.locator('#history-content')).toHaveText('아직 질문한 대화가 없어요.');
+  await expect(panel.locator('#thread')).toBeHidden();
+  await history.click();
+  await expect(panel.locator('#history-view')).toBeHidden();
+
+  await page.getByRole('button', { name: 'AGENTS.md의 작업 지침은 뭐야?' }).click();
+  await expect(ui(page).status('검색 완료')).toBeVisible();
+  await page.getByRole('button', { name: '새 대화' }).click();
+  await page.getByRole('button', { name: 'README.md에 어떤 내용이 있어?' }).click();
+  await expect(ui(page).status('검색 완료')).toBeVisible();
+
+  await history.click();
+  await expect(panel.locator('.history-item strong')).toHaveText([
+    'README.md에 어떤 내용이 있어',
+    'AGENTS.md의 작업 지침은 뭐야',
+  ]);
+  await expect(page.getByRole('button', { name: '새 대화' })).toBeHidden();
+
+  await panel.getByRole('button', { name: /AGENTS\.md의 작업 지침은 뭐야/ }).click();
+  await expect(panel.locator('.archive h3')).toHaveText('AGENTS.md의 작업 지침은 뭐야');
+  await expect(panel.locator('.archive > small')).toHaveText('홈 / ai-finder');
+  await expect(panel.locator('.archive .question')).toHaveText('AGENTS.md의 작업 지침은 뭐야?');
+  await expect(panel.locator('.archive .archive-source')).toHaveText([/^\[1\] AGENTS\.md · /]);
+
+  // Opening a conversation does not change the order.
+  await page.getByRole('button', { name: '‹ 대화 목록' }).click();
+  await expect(panel.locator('.history-item strong')).toHaveText([
+    'README.md에 어떤 내용이 있어',
+    'AGENTS.md의 작업 지침은 뭐야',
+  ]);
+
+  await history.click();
+  await expect(panel.locator('#thread')).toBeVisible();
+  await expect(page.locator('.turn')).toHaveCount(1);
+});
