@@ -37,8 +37,8 @@ test('shows the sample folders, files, and ✦ marks of the prototype first scre
   ]);
   // The visual reference tests wait for this mark before taking the first screenshot.
   await expect(page.getByRole('img', { name: /근거로 사용됩니다/ })).toHaveCount(5);
-  await expect(page.locator('#summary')).toContainText(
-    'desktop · tests · src · main · preload · renderer · shared · workers · indexing · docs',
+  await expect(page.locator('#summary')).toHaveText(
+    'desktop · docs 폴더에 Markdown, 이미지 파일이 있어요. 가장 최근에 바뀐 파일: AGENTS.md (2026년 12월 6일)',
   );
   await expect(page.getByRole('navigation', { name: '경로' }).getByRole('button')).toHaveText([
     '홈',

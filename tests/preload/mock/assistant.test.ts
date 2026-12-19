@@ -78,15 +78,71 @@ describe('mock preload assistant', () => {
     );
   });
 
-  it('writes the summary bar text from folder and document names', async () => {
+  it('writes the summary bar sentence by the rules main uses, as the prototype since AIF-64', async () => {
     const { api } = setup();
+    const sentence = async (path: string) => value(await api.assistant.folderSummary(path));
 
-    expect(value(await api.assistant.folderSummary(`${PROJECT}/desktop`))).toBe(
-      'tests · src · main · preload · renderer · shared · workers · indexing 폴더에 걸쳐 README 자료가 있습니다.',
+    // Folders and files (01). desktop and docs hold the same number of items, so name order.
+    expect(await sentence(PROJECT)).toBe(
+      'desktop · docs 폴더에 Markdown, 이미지 파일이 있어요. 가장 최근에 바뀐 파일: AGENTS.md (2026년 12월 6일)',
     );
-    expect(value(await api.assistant.folderSummary(`${PROJECT}/desktop/tests`))).toBe(
-      '빈 폴더입니다.',
+    // More than three named kinds get "등의". Equal counts keep the table's order.
+    expect(await sentence('/홈')).toBe(
+      'ai-finder · 여행 · 자료 보관함 폴더에 Markdown, PDF, 이미지 등의 파일이 있어요. 가장 최근에 바뀐 파일: AGENTS.md (2026년 12월 6일)',
     );
+    expect(await sentence(TRAVEL)).toBe(
+      '사진 폴더에 PDF, Markdown, 텍스트 등의 파일이 있어요. 가장 최근에 바뀐 파일: 숙소 주변 맛집.md (2026년 11월 28일)',
+    );
+    // An empty folder (15), folders without files (41), and files only (42).
+    expect(await sentence(`${PROJECT}/desktop/tests`)).toBe('빈 폴더예요.');
+    expect(await sentence(`${PROJECT}/desktop/src`)).toBe(
+      'workers · main · preload 등의 폴더가 있어요. 안에 파일은 없어요.',
+    );
+    expect(await sentence(`${TRAVEL}/사진`)).toBe(
+      '이미지 파일이 있어요. 가장 최근에 바뀐 파일: 성산일출봉.png (2026년 11월 28일)',
+    );
+  });
+
+  it('names the file changed last, by time and not by the order files were added', async () => {
+    const { api } = setup();
+    value(
+      await api.files.writeText({
+        path: `${TRAVEL}/여행 준비물.txt`,
+        text: '선크림',
+        modifiedAt: '2026-11-28T03:00:00.000Z',
+      }),
+    );
+
+    // Saved now (2026-12-06), so it comes before 숙소 주변 맛집.md, which wins the tie of 11월 28일.
+    expect(value(await api.assistant.folderSummary(TRAVEL))).toMatch(
+      /가장 최근에 바뀐 파일: 여행 준비물\.txt \(2026년 12월 6일\)$/,
+    );
+  });
+
+  it('answers the summary after summaryDelayMs, and a newer request cancels the one waiting', async () => {
+    const { api } = setup({ summaryDelayMs: 3000 });
+
+    const first = api.assistant.folderSummary(PROJECT);
+    await vi.advanceTimersByTimeAsync(1000);
+    const second = api.assistant.folderSummary(TRAVEL);
+
+    expect(await first).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    let answered: Result<string | null> | undefined;
+    void second.then((result) => (answered = result));
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(answered).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answered?.ok && answered.value).toMatch(/^사진 폴더에/);
+  });
+
+  it('answers the summary without a timer by default', async () => {
+    const { api } = setup();
+    let answered: Result<string | null> | undefined;
+    void api.assistant.folderSummary(PROJECT).then((result) => (answered = result));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(answered).toMatchObject({ ok: true });
   });
 
   it('answers in stages with the prototype pauses, and sends the sources before the answer', async () => {
