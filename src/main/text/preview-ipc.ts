@@ -2,7 +2,7 @@ import { ipcMain, nativeImage } from 'electron';
 import { IPC } from '../../shared/ipc-channels';
 import { ipcInput } from '../../shared/ipc-schemas';
 import { fail } from '../file-ops/errors';
-import type { IpcMainLike } from '../files/browse-ipc';
+import type { IpcMainLike } from '../ipc-main-like';
 import { PreviewFiles } from './preview';
 
 /**

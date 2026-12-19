@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { truncate } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readEntry } from '../../../src/main/file-ops/file-entry';
+import { readEntry } from '../../../src/main/files/file-entry';
 import type { SaveSteps } from '../../../src/main/text/atomic-write';
 import { MAX_EDITOR_FILE_BYTES } from '../../../src/main/text/limits';
 import { TextFiles, type TextSaved } from '../../../src/main/text/text-files';

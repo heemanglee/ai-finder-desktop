@@ -1,6 +1,6 @@
 import { symlinkSync } from 'node:fs';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readEntry } from '../../../src/main/file-ops/file-entry';
+import { readEntry } from '../../../src/main/files/file-entry';
 import { setScopeUpdateHandler } from '../../../src/main/scope-updates';
 import { TextFiles } from '../../../src/main/text/text-files';
 import { registerTextIpc, savedChange } from '../../../src/main/text/text-ipc';

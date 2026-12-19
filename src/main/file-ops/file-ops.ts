@@ -21,7 +21,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import type { FileEntry, TransferRequest } from '../../shared/files';
 import type { Result } from '../../shared/result';
 import { apiErrorCodeOf, errorCode, fail, failFromError, ok, withNote } from './errors';
-import { readEntry } from './file-entry';
+import { type SystemHiddenReader, readSystemHiddenNames } from '../files/hidden';
+import { entryAt, markHidden, readEntry } from '../files/file-entry';
 import { copyName, nameProblem } from './names';
 
 export interface FileMove {
@@ -46,6 +47,11 @@ export interface FileOpsDeps {
   trashItem(path: string): Promise<void>;
   /** Opens the item with its default app (`shell.openPath`). Resolves to an error message, or '' on success. */
   openPath(path: string): Promise<string>;
+  /**
+   * Reads the Windows hidden and system attributes for the results' `hidden`.
+   * Defaults to the OS reader; tests replace it to count the reads.
+   */
+  readSystemHidden?: SystemHiddenReader;
 }
 
 interface Item {
@@ -73,8 +79,11 @@ const CP_OPTIONS = {
  */
 export class FileOps {
   private readonly listeners = new Set<(change: FileChange) => void>();
+  private readonly readSystemHidden: SystemHiddenReader;
 
-  constructor(private readonly deps: FileOpsDeps) {}
+  constructor(private readonly deps: FileOpsDeps) {
+    this.readSystemHidden = deps.readSystemHidden ?? readSystemHiddenNames;
+  }
 
   /** Listens to changes made by the operations. Returns a function that stops listening. */
   onChange(listener: (change: FileChange) => void): () => void {
@@ -102,11 +111,12 @@ export class FileOps {
         } catch (error) {
           return failFromError(error, source.path);
         }
-        entries.push(await readEntry(target));
+        entries.push(await entryAt(target, basename(target), false));
       }
     } finally {
       this.emit({ type: 'created', paths: entries.map((entry) => entry.path) });
     }
+    await markHidden(entries, this.readSystemHidden);
     return ok(entries);
   }
 
@@ -154,11 +164,12 @@ export class FileOps {
           }
           moves.push({ fromPath: source.path, toPath: target });
         }
-        entries.push(await readEntry(target));
+        entries.push(await entryAt(target, basename(target), false));
       }
     } finally {
       this.emit({ type: 'moved', moves });
     }
+    await markHidden(entries, this.readSystemHidden);
     return ok(entries);
   }
 
@@ -175,7 +186,7 @@ export class FileOps {
     if (!item.ok) return item;
 
     const target = join(parent, newName);
-    if (target === source.value) return ok(await readEntry(target));
+    if (target === source.value) return ok(await readEntry(target, this.readSystemHidden));
     try {
       const existing = await lstat(target, { bigint: true });
       // On a case-insensitive disk `Report.txt` finds `report.txt` itself.
@@ -190,7 +201,7 @@ export class FileOps {
       return failFromError(error, source.value);
     }
     this.emit({ type: 'moved', moves: [{ fromPath: source.value, toPath: target }] });
-    return ok(await readEntry(target));
+    return ok(await readEntry(target, this.readSystemHidden));
   }
 
   async createFolder(parentPath: string, name: string): Promise<Result<FileEntry>> {
@@ -210,7 +221,7 @@ export class FileOps {
       return failFromError(error, parent.value);
     }
     this.emit({ type: 'created', paths: [target] });
-    return ok(await readEntry(target));
+    return ok(await readEntry(target, this.readSystemHidden));
   }
 
   /**

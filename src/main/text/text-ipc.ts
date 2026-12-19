@@ -4,7 +4,7 @@ import { ipcInput } from '../../shared/ipc-schemas';
 import type { Result } from '../../shared/result';
 import { fail } from '../file-ops/errors';
 import type { FileChange, FileIdChange } from '../../workers/indexing/protocol';
-import type { IpcMainLike } from '../files/browse-ipc';
+import type { IpcMainLike } from '../ipc-main-like';
 import { requestScopeUpdate } from '../scope-updates';
 import { type TextSaved, TextFiles } from './text-files';
 

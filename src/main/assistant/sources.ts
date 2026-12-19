@@ -4,6 +4,7 @@ import type { Source } from '../../shared/assistant';
 import type { FileId } from '../../shared/files';
 import { normalizeForMatch } from '../../shared/question-terms';
 import type { BodyHit, BodySearchResult } from '../../workers/indexing/protocol';
+import { fileIdOf } from '../files/file-entry';
 import type { Candidate } from './candidates';
 
 /** Source cards a question gets at most. Their text also goes to the answer model. */
@@ -44,8 +45,7 @@ export function matchNames(
 /** The OS file number of a path, without following a link, or undefined when it is gone. */
 export async function fileIdAt(path: string): Promise<FileId | undefined> {
   try {
-    const info = await lstat(path, { bigint: true });
-    return `${info.dev.toString()}:${info.ino.toString()}` as FileId;
+    return fileIdOf(await lstat(path, { bigint: true }));
   } catch {
     return undefined;
   }

@@ -4,11 +4,9 @@ import type { Result } from '../../shared/result';
 import { fail } from './errors';
 import { listFolder } from './list-folder';
 import { type OsLocations, sidebarPlaces, startFolder } from './places';
+import type { IpcMainLike } from '../ipc-main-like';
 
-/** The parts of `ipcMain` used here, so the handlers can be tested without Electron. */
-export interface IpcMainLike {
-  handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
-}
+export type { IpcMainLike } from '../ipc-main-like';
 
 /**
  * Runs a handler and turns an unexpected exception into an `internal` Result,
