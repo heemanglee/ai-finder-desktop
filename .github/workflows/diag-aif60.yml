@@ -1,0 +1,41 @@
+name: Diag AIF-60
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  diag:
+    name: Diag windows ${{ matrix.rep }}
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3, 4]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Full suite (Node) with durations
+        continue-on-error: true
+        run: npx vitest run --silent=false --reporter=default --reporter=json --outputFile=node.json
+        env:
+          AIF_SCALE: '1'
+          AIF_DIAG: '1'
+      - name: Full suite (Electron) with durations
+        continue-on-error: true
+        shell: bash
+        run: npx electron node_modules/vitest/vitest.mjs run --silent=false --reporter=default --reporter=json --outputFile=electron.json
+        env:
+          AIF_SCALE: '1'
+          AIF_DIAG: '1'
+          ELECTRON_RUN_AS_NODE: '1'
+      - name: Slowest tests
+        shell: bash
+        run: |
+          for f in node.json electron.json; do
+            echo "== $f"
+            node -e "const r=require('./'+process.argv[1]);const t=r.testResults.flatMap(f=>f.assertionResults.map(a=>[Math.round(a.duration||0),a.status,f.name.split(/[\\\\/]tests[\\\\/]/)[1]+' > '+a.fullName]));t.sort((a,b)=>b[0]-a[0]);for(const x of t.slice(0,40))console.log(x.join(' | '))" $f || true
+          done
