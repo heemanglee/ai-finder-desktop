@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   FOLDER_SUMMARY_MAX_ENTRIES,
   folderSummary,
-  summarySentence,
 } from '../../../src/main/assistant/folder-summary';
 import type { SystemHiddenReader } from '../../../src/main/files/hidden';
+import { summarySentence } from '../../../src/shared/folder-summary-sentence';
 import type { Result } from '../../../src/shared/result';
 import { allowListing, denyListing, removeFolder, tempFolder } from '../files/helpers';
 
