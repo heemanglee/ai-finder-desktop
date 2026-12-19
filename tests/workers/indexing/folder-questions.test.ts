@@ -184,8 +184,8 @@ describe('questions and search scope jobs', () => {
     await import('pdfjs-dist/legacy/build/pdf.mjs');
   }, 60_000);
 
-  afterEach(() => {
-    harness.close();
+  afterEach(async () => {
+    await harness.close();
   });
 
   const questions = (...parts: string[]) =>
