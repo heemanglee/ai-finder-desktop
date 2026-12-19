@@ -98,9 +98,10 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
       openWithDefaultApp: (path) => resolve(files.openWithDefaultApp(path)),
     },
     searchScope: {
-      include: (path) => resolve(scope.include(path)),
+      // Like main, `include` and `refresh` need the embedding model before they make a job.
+      include: (path) => resolve(models.embeddingReady() ? scope.include(path) : modelMissing()),
       exclude: (path) => resolve(scope.exclude(path)),
-      refresh: () => resolve(scope.refresh()),
+      refresh: () => resolve(models.embeddingReady() ? scope.refresh() : modelMissing()),
       cancelJob: (jobId) => resolve(scope.cancelJob(jobId)),
       confirmJob: (jobId) => resolve(scope.confirmJob(jobId)),
       jobs: () => resolve(ok(scope.listJobs())),
@@ -126,8 +127,19 @@ export function createMockApi(options: MockApiOptions = {}): AiFinderApi {
       },
       onStatus: (listener) => models.onStatus(listener),
     },
+    system: {
+      // There is no System Settings to open in the browser, so the call just succeeds, as on macOS.
+      openAccessSettings: () =>
+        resolve(
+          options.platform === 'win32'
+            ? fail('invalid-input', 'Windows has no Full Disk Access settings.')
+            : ok(null),
+        ),
+    },
   };
 }
+
+const modelMissing = () => fail('model-not-installed', 'The embedding model is not installed.');
 
 /**
  * `ai-finder`, followed by node so a rename keeps it. Once it has gone to the
@@ -138,16 +150,23 @@ function startFolderOf({ tree, startId, homeId, trashId }: Sample): string {
   return start && !tree.within(startId, trashId) ? tree.pathOf(startId) : tree.pathOf(homeId);
 }
 
+/** File sizes of the models main downloads (MVP spec, "모델 출처"). */
+const MODEL_BYTES: Record<ModelName, number> = { embedding: 634_554_272, answer: 3_032_091_584 };
+
 /** Model status. Installing finishes at once: the mock has nothing to download. */
 function createModels(initial: 'ready' | 'missing') {
-  const state: ModelStatus = initial === 'ready' ? { state: 'ready' } : { state: 'missing' };
-  let status: Record<ModelName, ModelStatus> = { embedding: state, answer: state };
+  const all = (state: 'ready' | 'missing'): Record<ModelName, ModelStatus> => ({
+    embedding: { state, totalBytes: MODEL_BYTES.embedding },
+    answer: { state, totalBytes: MODEL_BYTES.answer },
+  });
+  let status = all(initial);
   const listeners = new Set<(status: Record<ModelName, ModelStatus>) => void>();
   return {
     ready: () => status.embedding.state === 'ready' && status.answer.state === 'ready',
-    status: () => status,
+    embeddingReady: () => status.embedding.state === 'ready',
+    status: () => structuredClone(status),
     install() {
-      status = { embedding: { state: 'ready' }, answer: { state: 'ready' } };
+      status = all('ready');
       for (const listener of [...listeners]) listener(structuredClone(status));
     },
     onStatus(listener: (status: Record<ModelName, ModelStatus>) => void) {

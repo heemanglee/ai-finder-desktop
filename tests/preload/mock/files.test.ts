@@ -114,15 +114,24 @@ describe('mock preload files', () => {
     expect(value(await api.files.readText(`${PROJECT}/CLAUDE.md`)).text).toBe('바뀐 내용');
   });
 
-  it('previews the start of a text file and nothing for other files, as main does', async () => {
+  it('previews the start of a text file, sample thumbnails, and nothing for other files', async () => {
     const api = createMockApi();
 
     expect(value(await api.files.preview(`${PROJECT}/CLAUDE.md`))).toEqual({
       kind: 'text',
       text: '@AGENTS.md',
     });
-    // The sample has no image data, so images and PDFs show no thumbnail.
-    for (const path of ['/홈/여행/사진/성산일출봉.png', '/홈/여행/제주 숙소 예약 확인서.pdf']) {
+    // The photo and the receipt in 여행 have small thumbnails. Other images and PDFs have none.
+    for (const path of ['/홈/여행/사진/성산일출봉.png', '/홈/여행/항공권 영수증.pdf']) {
+      expect(value(await api.files.preview(path)), path).toEqual({
+        kind: 'image',
+        dataUrl: expect.stringMatching(/^data:image\/png;base64,iVBORw0KGgo/) as unknown,
+      });
+    }
+    for (const path of [
+      `${PROJECT}/docs/prototypes/finder/preview-search.png`,
+      '/홈/여행/제주 숙소 예약 확인서.pdf',
+    ]) {
       expect(value(await api.files.preview(path)), path).toEqual({ kind: 'none' });
     }
     expect(await api.files.preview('/홈/여행')).toMatchObject({

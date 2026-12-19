@@ -6,6 +6,8 @@ import { PathBar } from './PathBar';
 import { aiFinder } from './api';
 import { ContextMenu } from './ContextMenu';
 import { Dialog } from './Dialog';
+import { DocumentWindows } from './document/DocumentWindows';
+import { followSelection, toggleQuickLook } from './document/quick-look';
 import { Panel } from './panel/Panel';
 import { ActivityPopover } from './search-scope/Activity';
 import { shortcutAction } from './shortcuts';
@@ -45,11 +47,37 @@ export function App() {
     [],
   );
 
+  // Quick look shows the item the arrow keys or a click select.
+  useEffect(() => followSelection(), []);
+
   useEffect(() => {
     const { platform } = aiFinder();
     const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      // Esc closes quick look. Inside a dialog it closes only the dialog.
+      if (event.key === 'Escape' && !target?.closest('dialog')) {
+        if (useUiStore.getState().openedDocument?.mode === 'quicklook') {
+          event.preventDefault();
+          useUiStore.getState().closeDocument();
+        }
+        return;
+      }
+      // Dialogs, the editor among them, keep their keys.
+      if (target?.closest('dialog')) return;
+      // Space opens and closes quick look, unless a field or a button has the focus.
+      if (
+        event.key === ' ' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !target?.closest('textarea, input, select, button')
+      ) {
+        event.preventDefault();
+        toggleQuickLook();
+        return;
+      }
       // Text fields keep their own ⌘↑ and Alt+arrow keys, as in the prototype.
-      if (event.target instanceof Element && event.target.closest('textarea, input')) return;
+      if (target?.closest('textarea, input')) return;
       const action = shortcutAction(event, platform);
       if (!action) return;
       event.preventDefault();
@@ -108,6 +136,7 @@ export function App() {
       </main>
       <ContextMenu />
       <ActivityPopover />
+      <DocumentWindows />
       <Dialog />
     </>
   );

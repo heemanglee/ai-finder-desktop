@@ -28,7 +28,7 @@ const job = (id: string, status: IndexJob['status'] = 'waiting'): IndexJob => ({
   skipped: [],
 });
 
-function setup() {
+function setup({ embeddingReady = true }: { embeddingReady?: boolean } = {}) {
   const handlers = new Map<string, Handler>();
   const processes: FakeProcess[] = [];
   const worker = new IndexingWorker(() => {
@@ -45,6 +45,7 @@ function setup() {
     },
     worker,
     (channel, payload) => broadcasts.push([channel, payload]),
+    () => Promise.resolve(embeddingReady),
     // The app treats every OS other than Windows (such as the Linux CI runner) as macOS.
     { platform: process.platform === 'win32' ? 'win32' : 'darwin', home: HOME },
   );
@@ -73,6 +74,9 @@ function setup() {
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+/** Lets `include` and `refresh` finish their model check, after which the worker has the request. */
+const modelChecked = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('search scope job calls in main', () => {
   it('registers the job calls of the preload API', () => {
@@ -109,6 +113,7 @@ describe('search scope job calls in main', () => {
   it('sends a valid include to the worker and remembers the job it returns', async () => {
     const { invoke, answer, processes, mirror } = setup();
     const reply = invoke(IPC.searchScope.include, DOCS);
+    await modelChecked();
     expect(processes[0]?.sent).toEqual([{ type: 'request', id: 1, method: 'include', path: DOCS }]);
     answer({ ok: true, value: job('a') });
     await expect(reply).resolves.toEqual({ ok: true, value: job('a') });
@@ -118,6 +123,7 @@ describe('search scope job calls in main', () => {
   it('passes worker errors through unchanged', async () => {
     const { invoke, answer } = setup();
     const reply = invoke(IPC.searchScope.include, MISSING);
+    await modelChecked();
     answer({ ok: false, error: { code: 'not-found', message: `${MISSING} does not exist.` } });
     await expect(reply).resolves.toEqual({
       ok: false,
@@ -128,6 +134,7 @@ describe('search scope job calls in main', () => {
   it('forwards worker events to the windows and answers jobs() from them', async () => {
     const { invoke, answer, event, broadcasts, processes } = setup();
     const reply = invoke(IPC.searchScope.refresh);
+    await modelChecked();
     answer({ ok: true, value: job('a') });
     await reply;
 
@@ -169,6 +176,7 @@ describe('search scope job calls in main', () => {
   it('confirms and cancels live jobs through the worker', async () => {
     const { invoke, answer, event, processes } = setup();
     const included = invoke(IPC.searchScope.include, BIG);
+    await modelChecked();
     answer({ ok: true, value: job('a') });
     await included;
     event({ type: 'confirmation-required', jobId: 'a', total: 2500 });
@@ -187,6 +195,7 @@ describe('search scope job calls in main', () => {
   it('settles calls on finished jobs in main without waking the worker', async () => {
     const { invoke, answer, event, processes } = setup();
     const included = invoke(IPC.searchScope.include, DOCS);
+    await modelChecked();
     answer({ ok: true, value: job('a') });
     await included;
     event({ type: 'cancelled', jobId: 'a' });
@@ -209,6 +218,7 @@ describe('search scope job calls in main', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { invoke, answer, event, processes, broadcasts } = setup();
     const included = invoke(IPC.searchScope.include, DOCS);
+    await modelChecked();
     answer({ ok: true, value: job('a') });
     await included;
     event({ type: 'scan-started', jobId: 'a' });
@@ -226,6 +236,7 @@ describe('search scope job calls in main', () => {
   it('does not fail jobs when the worker exits after going idle', async () => {
     const { invoke, answer, event, processes, broadcasts } = setup();
     const included = invoke(IPC.searchScope.include, DOCS);
+    await modelChecked();
     answer({ ok: true, value: job('a') });
     await included;
     event({ type: 'published', jobId: 'a', indexVersion: 1 });
@@ -275,6 +286,7 @@ describe('search scope entries in main (AIF-34)', () => {
   it('sends the normalized path to the worker', async () => {
     const { invoke, answer, processes } = setup();
     const reply = invoke(IPC.searchScope.include, resolve('/docs/sub/..'));
+    await modelChecked();
     expect(processes[0]?.sent.at(-1)).toMatchObject({ method: 'include', path: DOCS });
     answer({ ok: true, value: job('a') });
     await reply;
@@ -313,5 +325,67 @@ describe('search scope entries in main (AIF-34)', () => {
     answer({ ok: true, value: null });
     await Promise.resolve();
     expect(mirror.jobs().map((j) => j.id)).toEqual(['moved']);
+  });
+});
+
+describe('model check before search scope jobs (AIF-37)', () => {
+  it('fails include and refresh with model-not-installed without making a job or starting the worker', async () => {
+    const { invoke, processes, mirror } = setup({ embeddingReady: false });
+    for (const [channel, args] of [
+      [IPC.searchScope.include, [DOCS]],
+      [IPC.searchScope.refresh, []],
+    ] as const)
+      await expect(invoke(channel, ...args), channel).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'model-not-installed' },
+      });
+    expect(processes).toHaveLength(0);
+    expect(mirror.jobs()).toEqual([]);
+  });
+
+  it('checks the input before the model', async () => {
+    const { invoke } = setup({ embeddingReady: false });
+    const inTrash = process.platform === 'win32' ? 'C:\\$Recycle.Bin\\x' : `${HOME}/.Trash/x`;
+    for (const input of ['', 'docs/a.md', inTrash])
+      await expect(invoke(IPC.searchScope.include, input), input).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'invalid-input' },
+      });
+  });
+
+  it('checks the model before the item, so a missing item still reports the model', async () => {
+    const { invoke, processes } = setup({ embeddingReady: false });
+    await expect(invoke(IPC.searchScope.include, MISSING)).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'model-not-installed' },
+    });
+    expect(processes).toHaveLength(0);
+  });
+
+  it('does not check the model for exclude and confirmJob', async () => {
+    const { invoke, answer, processes } = setup({ embeddingReady: false });
+    const excluded = invoke(IPC.searchScope.exclude, DOCS);
+    expect(processes[0]?.sent.at(-1)).toMatchObject({ method: 'exclude', path: DOCS });
+    answer({ ok: true, value: null });
+    await expect(excluded).resolves.toEqual({ ok: true, value: null });
+    // An unknown job is settled by main; the point is that the model is not what fails it.
+    await expect(invoke(IPC.searchScope.confirmJob, 'nope')).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'not-found' },
+    });
+  });
+
+  it('answers internal when the model folder cannot be checked', async () => {
+    const handlers = new Map<string, Handler>();
+    const worker = new IndexingWorker(() => new FakeProcess());
+    registerSearchScopeIpc(
+      { handle: (channel, listener) => void handlers.set(channel, listener) },
+      worker,
+      () => undefined,
+      () => Promise.reject(new Error('EACCES: models')),
+    );
+    await expect(
+      Promise.resolve(handlers.get(IPC.searchScope.refresh)?.({})),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'internal' } });
   });
 });

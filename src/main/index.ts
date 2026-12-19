@@ -1,7 +1,7 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain, screen, utilityProcess } from 'electron';
+import { app, BrowserWindow, ipcMain, net, screen, shell, utilityProcess } from 'electron';
 import { localAnswerGenerator } from './assistant/answer-generator';
-import { modelsInstalledIn, registerAssistantIpc } from './assistant/assistant-ipc';
+import { registerAssistantIpc } from './assistant/assistant-ipc';
 import { AssistantService } from './assistant/assistant-service';
 import { Conversations } from './assistant/conversations';
 import { registerFolderSummaryIpc } from './assistant/folder-summary-ipc';
@@ -9,12 +9,16 @@ import { registerSuggestedQuestionsIpc } from './assistant/suggested-questions-i
 import { registerBrowseIpc } from './files/browse-ipc';
 import { registerWatchIpc } from './files/watch-ipc';
 import { IndexingWorker } from './indexing-worker';
+import { ModelInstaller } from './models/model-installer';
+import { registerModelsIpc } from './models/models-ipc';
+import { MODEL_SOURCES } from './models/sources';
 import { registerSearchScopeIpc } from './search-scope-ipc';
 import { createWindowOptions } from './window-options';
 import { keepAppInBackground, windowHiddenForTests } from './test-window';
 import { registerFileOpsIpc } from './file-ops-ipc';
 import { registerPreviewIpc } from './text/preview-ipc';
 import { registerTextIpc } from './text/text-ipc';
+import { registerSystemIpc } from './system-ipc';
 
 // End-to-end tests point the app at a temporary data folder.
 const userDataDir = process.env.AIF_USER_DATA_DIR;
@@ -31,14 +35,26 @@ const indexingWorker = new IndexingWorker(() =>
   }),
 );
 
-registerSearchScopeIpc(ipcMain, indexingWorker, (channel, payload) => {
+const sendToAllWindows = (channel: string, payload: unknown) => {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, payload);
+};
+
+// Electron's network stack, so downloads follow the system proxy settings.
+const modelInstaller = new ModelInstaller({
+  folder: join(app.getPath('userData'), 'models'),
+  sources: MODEL_SOURCES,
+  fetch: (url, init) => net.fetch(url, init),
 });
+registerModelsIpc(ipcMain, modelInstaller, sendToAllWindows);
+
+registerSearchScopeIpc(ipcMain, indexingWorker, sendToAllWindows, () =>
+  modelInstaller.isReady('embedding'),
+);
 
 registerAssistantIpc(
   ipcMain,
   new AssistantService({
-    modelsInstalled: () => modelsInstalledIn(app.getPath('userData')),
+    modelsInstalled: () => modelInstaller.allReady(),
     searchBodies: (request) => indexingWorker.request({ method: 'search', ...request }),
     answers: localAnswerGenerator(indexingWorker),
     conversations: new Conversations(indexingWorker),
@@ -52,6 +68,7 @@ registerSuggestedQuestionsIpc(ipcMain, (folder) =>
 
 registerBrowseIpc(ipcMain, { platform: process.platform, getPath: (name) => app.getPath(name) });
 registerWatchIpc(ipcMain);
+registerSystemIpc(ipcMain, process.platform, (url) => shell.openExternal(url));
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
